@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Callable, Dict
 
 
 _BOOL_KEYS = {
     "enabled",
     "use_atr",
+    "adaptive_enabled",
     "hedge_enabled",
+    "auto_trim",
 }
 
 _INT_KEYS = {
@@ -29,11 +31,13 @@ _INT_KEYS = {
     "hedge_vol_base",
     "be_trigger_steps",
     "be_buffer_points",
+    "adaptive_lookback",
 }
 
 _FLOAT_KEYS = {
     "step",
     "tp_dist",
+    "sl_dist",
     "lot",
     "min_p",
     "max_p",
@@ -43,6 +47,13 @@ _FLOAT_KEYS = {
     "atr_change_threshold",
     "min_step_mult",
     "max_step_mult",
+    "adaptive_quantile_low",
+    "adaptive_quantile_high",
+    "adaptive_step_mult_low",
+    "adaptive_step_mult_high",
+    "adaptive_lot_min_mult",
+    "adaptive_lot_max_mult",
+    "adaptive_range_buffer_atr",
     "recenter_cooldown",
     "max_long_vol",
     "max_short_vol",
@@ -89,18 +100,23 @@ def _coerce_float(value: Any) -> Any:
         return value
 
 
+def _build_coercers_by_key() -> Dict[str, Callable[[Any], Any]]:
+    coercers: Dict[str, Callable[[Any], Any]] = {}
+    coercers.update({key: _coerce_bool for key in _BOOL_KEYS})
+    coercers.update({key: _coerce_int for key in _INT_KEYS})
+    coercers.update({key: _coerce_float for key in _FLOAT_KEYS})
+    return coercers
+
+
+_COERCERS_BY_KEY = _build_coercers_by_key()
+
+
 def normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(cfg, dict):
         return {}
 
     normalized: Dict[str, Any] = {}
     for key, value in cfg.items():
-        if key in _BOOL_KEYS:
-            normalized[key] = _coerce_bool(value)
-        elif key in _INT_KEYS:
-            normalized[key] = _coerce_int(value)
-        elif key in _FLOAT_KEYS:
-            normalized[key] = _coerce_float(value)
-        else:
-            normalized[key] = value
+        coercer = _COERCERS_BY_KEY.get(key)
+        normalized[key] = coercer(value) if coercer is not None else value
     return normalized
