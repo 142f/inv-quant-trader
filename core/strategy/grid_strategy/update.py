@@ -1,10 +1,115 @@
 # Auto-extracted from core/strategy_lib.py during refactor.
 import MetaTrader5 as mt5
 import time
+from core.domain.models import ExposureSnapshot, MarketSnapshot, TargetBook
 from core.logger import Logger
-from core.strategy.components.risk_manager import RangeAction
+from core.strategy.grid import RelativeSpreadFusePolicy
+from core.strategy.components import RangeAction
+
+
+def _fmt_skip(label: str, stats: dict) -> str:
+    parts = [f"{k}={v}" for k, v in stats.items() if v]
+    if not parts:
+        return ""
+    return f"{label}({', '.join(parts)})"
+
+# 优化说明：将内嵌函数 _cap_cell 提升至模块级，彻底消除高频调用时的闭包重建开销
+def _cap_cell(label: str, value: str, width: int) -> str:
+    return Logger._pad_display(f"{label}{value}", width)
 
 class GridUpdateMixin:
+    def _resolve_atr_reference(self, atr_value: float | None) -> float:
+        if atr_value is not None and float(atr_value) > 0:
+            return float(atr_value)
+        cached = float(getattr(self, "_last_atr_value", 0.0) or 0.0)
+        if cached > 0:
+            return cached
+        step = float(getattr(self, "step", 0.0) or 0.0)
+        if step > 0:
+            return step
+        return max(float(getattr(self, "point", 0.0) or 0.0) * 10.0, 1e-6)
+
+    def _handle_spread_fuse(self, *, tick, now: float, atr_reference: float) -> bool:
+        policy = getattr(self, "_spread_fuse_policy", None)
+        if policy is None:
+            policy = RelativeSpreadFusePolicy()
+            self._spread_fuse_policy = policy
+
+        result = policy.evaluate(
+            bid=float(tick.bid),
+            ask=float(tick.ask),
+            point=float(self.point),
+            atr_reference=float(atr_reference),
+            now=float(now),
+            active=bool(getattr(self, "_spread_fuse_active", False)),
+            max_spread_points=self.max_spread_points,
+            extreme_cooldown=float(self.extreme_cooldown),
+            enter_atr=float(getattr(self, "_spread_rel_atr_enter", 0.35)),
+            enter_mid=float(getattr(self, "_spread_rel_mid_enter", 0.003)),
+            exit_atr=float(getattr(self, "_spread_rel_atr_exit", 0.25)),
+            exit_mid=float(getattr(self, "_spread_rel_mid_exit", 0.002)),
+            hold_seconds=float(getattr(self, "_spread_fuse_hold_seconds", 2.0) or 2.0),
+        )
+        self._spread_fuse_active = result.active
+        if result.triggered:
+            self.pause_until = max(self.pause_until, result.pause_until)
+            if result.cooldown > 0:
+                spread_pts = result.spread / max(float(self.point), 1e-9)
+                abs_pts = (
+                    (float(self.max_spread_points) if self.max_spread_points else 0.0)
+                )
+                Logger.log(
+                    self.symbol,
+                    "FUSE",
+                    (
+                        f"Spread fuse triggered | spread={spread_pts:.1f}pt/{abs_pts:.1f}pt | "
+                        f"rel_atr={result.rel_atr:.3f} rel_mid={result.rel_mid:.4%} | cooldown={result.cooldown:.1f}s"
+                    ),
+                )
+            return True
+        return False
+
+    def _compute_dynamic_windows(self, predicted_net_vol: float) -> tuple[int, int, float]:
+        return self._inventory_window_policy.compute(
+            base_buy=max(0, int(getattr(self, "buy_window", self.window))),
+            base_sell=max(0, int(getattr(self, "sell_window", self.window))),
+            mode=self.mode,
+            max_net_vol=self.max_net_vol,
+            predicted_net_vol=float(predicted_net_vol),
+        )
+
+    def _rank_targets_by_utility(
+        self,
+        *,
+        side: str,
+        targets: list[float],
+        tick,
+        predicted_net_vol: float,
+        atr_reference: float,
+    ) -> list[float]:
+        def _p_fill(order_side: str, price: float) -> float:
+            return self._estimate_fill_probability(
+                side=order_side,
+                price=float(price),
+                bid=float(tick.bid),
+                ask=float(tick.ask),
+                atr=atr_reference,
+            )
+
+        return self._order_selector.rank(
+            side=side,
+            targets=targets,
+            tick_bid=float(tick.bid),
+            tick_ask=float(tick.ask),
+            step=float(self.step),
+            tp_dist=float(self.tp_dist),
+            point=float(self.point),
+            lot=float(self._normalize_volume(self.lot)),
+            max_net_vol=self.max_net_vol,
+            predicted_net_vol=float(predicted_net_vol),
+            fill_probability=_p_fill,
+        )
+
     def on_tick(self, ctx, *, action_collector=None):
         return self.update(
             orders_list=ctx.orders,
@@ -32,45 +137,22 @@ class GridUpdateMixin:
         if not self.enabled:
             return
             
-        # 休市暂停检查 (Error Backoff)
         now = time.time()
         if now < self.pause_until:
             return
 
-        # 获取一次 tick，后续复用（Runner 可传入 tick，减少重复的 MT5 调用）
         if tick is None:
             tick = self._get_tick()
-            
-            
-        if not tick or tick.bid <= 0: 
+
+        if not tick or tick.bid <= 0:
             self.pause_until = now + 5
             return
 
-        # 市场活跃度检查 (Proactive Check)
         if not self._is_market_open(tick):
-            return
-
-        # 极端点差闸门 (Fuse)
-        spread_check = self.risk_manager.check_spread(
-            bid=tick.bid,
-            ask=tick.ask,
-            max_spread_points=self.max_spread_points,
-            point=self.point,
-            extreme_cooldown=self.extreme_cooldown,
-            now=now,
-        )
-        if spread_check.triggered:
-            Logger.log(
-                self.symbol,
-                "FUSE",
-                f"Spread Exceeded | Current={spread_check.spread/self.point:6.1f}pt > Max={self.max_spread_points:6.1f}pt | Cooldown={self.extreme_cooldown}s",
-            )
-            self.pause_until = spread_check.pause_until
             return
 
         self._maybe_adapt_params()
 
-        # --- ATR adaptive step/tp ---
         atr_value = None
         if self.use_atr and not self.adaptive_enabled:
             if atr is not None:
@@ -92,12 +174,18 @@ class GridUpdateMixin:
             else:
                 atr_value = self._calculate_atr()
 
-        if self.use_atr and not self.adaptive_enabled and atr_value:
-            self._apply_atr_targets(float(atr_value))
+            # 优化说明：消除了重复的属性查找（self.use_atr, self.adaptive_enabled），内联合并逻辑
+            if atr_value:
+                self._apply_atr_targets(float(atr_value))
+
+        atr_reference = self._resolve_atr_reference(atr_value)
+        if self._handle_spread_fuse(tick=tick, now=now, atr_reference=atr_reference):
+            return
+        # Per-cycle probability cache shared by ranking and placement.
+        self._fill_prob_cache = {}
 
         mid_price = (tick.bid + tick.ask) / 2
         
-        # 边界检查
         range_action = self.risk_manager.check_range(
             mid_price=mid_price,
             min_price=self.min_price,
@@ -110,43 +198,74 @@ class GridUpdateMixin:
             self.clear_old_orders()
             return
         if range_action == RangeAction.FREEZE:
-            # freeze means do nothing (no trim/no add)
             return
 
-        # 1. 获取当前属于本实例的挂单和持仓
         if orders_list is not None:
             if orders_filtered:
                 my_orders = orders_list
             else:
-                # 过滤属于本策略的订单 (增加 symbol 过滤)
                 my_orders = [o for o in orders_list if o.magic == self.magic and o.symbol == self.symbol]
         else:
             orders = self._mt5_call(mt5.orders_get, symbol=self.symbol)
             my_orders = [o for o in orders if o.magic == self.magic] if orders else []
         
-        # 1.5 获取持仓
         if positions_list is not None:
             if positions_filtered:
                 my_positions = positions_list
             else:
-                # 过滤属于本策略的持仓 (增加 symbol 过滤)
                 my_positions = [p for p in positions_list if p.symbol == self.symbol and p.magic == self.magic]
         else:
             positions = self._mt5_call(mt5.positions_get, symbol=self.symbol)
-            # 增加 magic 过滤
             my_positions = [p for p in positions if p.symbol == self.symbol and p.magic == self.magic] if positions else []
 
+        market = MarketSnapshot(
+            symbol=self.symbol,
+            tick=tick,
+            orders=my_orders,
+            positions=my_positions,
+            now=now,
+            atr=atr_reference,
+        )
         self._index_orders(my_orders)
-            
-        # --- 状态播报 (每分钟一次) ---
-        should_log_status = time.time() - self._last_status_log_time > self._status_log_interval
+
+        # [P-02] O(N) 一次性预处理持仓聚合，后续全程引用缓存结果，避免约 9 次重复遍历
+        _float_profit = 0.0
+        _long_pos_count = 0
+        _short_pos_count = 0
+        for _p in my_positions:
+            _float_profit += _p.profit
+            if _p.type == mt5.POSITION_TYPE_BUY:
+                _long_pos_count += 1
+            else:
+                _short_pos_count += 1
+
+        # [P-09] 预计算 exposure，供 CAP 段与补单段共用，消除两次独立 _calc_exposure 调用
+        long_vol, short_vol, pending_buy_vol, pending_sell_vol, net_vol = self._calc_exposure(
+            market.positions, market.orders
+        )
+        predicted_net_vol = self._calc_predicted_net_exposure(
+            market.positions,
+            market.orders,
+            tick=market.tick,
+            atr=atr_reference,
+        )
+        exposure = ExposureSnapshot(
+            long_vol=long_vol,
+            short_vol=short_vol,
+            pending_buy_vol=pending_buy_vol,
+            pending_sell_vol=pending_sell_vol,
+            net_vol=net_vol,
+            predicted_net_vol=predicted_net_vol,
+        )
+        _pos_vol = exposure.long_vol + exposure.short_vol
+
+        should_log_status = now - self._last_status_log_time > self._status_log_interval
         if should_log_status:
-            float_profit = sum(p.profit for p in my_positions)
-            pos_vol = sum(p.volume for p in my_positions)
+            float_profit = _float_profit
+            pos_vol = _pos_vol
             buy_orders = sum(len(v) for v in self.bid_orders.values())
             sell_orders = sum(len(v) for v in self.ask_orders.values())
             
-            # 更新统计数据
             self._update_stats()
             
             price_width = max(12, self.digits + 8)
@@ -156,35 +275,63 @@ class GridUpdateMixin:
             if self.use_atr and self.base_step:
                 atr_coef = self.step / self.base_step
             
-            # 优化后的状态日志：清晰的字段标签 + 统一对齐
             status_msg = (
                 f"Magic={self.magic:04d} | "
                 f"Price: {tick.bid:>{price_width}.{self.digits}f} / {tick.ask:>{price_width}.{self.digits}f} | "
                 f"Position: {len(my_positions):2d}pos {pos_vol:6.2f}lot PnL:{float_profit:+10.2f} | "
                 f"Orders: Buy={buy_orders:2d} Sell={sell_orders:2d} | "
                 f"Grid: Step={self.step:>{step_width}.{step_prec}f} ATR={atr_coef:4.2f}x | "
+                f"PredNet={exposure.predicted_net_vol:+7.2f} | "
                 f"Stats: Long={self._stats['long_profitable_count']:3d}cnt/{self._stats['long_profitable_amount']:+10.2f} "
                 f"Short={self._stats['short_profitable_count']:3d}cnt/{self._stats['short_profitable_amount']:+10.2f}"
             )
             Logger.log(self.symbol, "STATUS", status_msg)
-            self._last_status_log_time = time.time()
+            self._last_status_log_time = now
 
-        # --- Fixed Grid: Initialize anchor to min_price once ---
+        # [修复 L-07] adaptive 模式下 min_price 每 K 线都会被动态覆盖，
+        # 若用 min_price 作为初始锚点，adaptive 更新后锚点与价格范围会错位。
+        # 改用 mid_price 作锚点：它位于当前价格范围中央，网格层级分布更合理。
         if self.anchor is None:
-             self.anchor = self.min_price
-        
-        # Disable dynamic recentering for Fixed Grid mode
-        # self._init_anchor_if_needed(mid_price)
-        # self._maybe_recenter(mid_price)
+            self.anchor = mid_price if self.adaptive_enabled else self.min_price
 
-        # ========== HEDGE MANAGER ==========
-        if self.hedge_enabled and self.mode == "long" and self.max_net_vol is not None:
-            self._run_hedge_manager(my_positions, tick)
-        # ========== END HEDGE MANAGER ==========
+        # 运行时锚点平移：价格偏离超过 recenter_steps*step 且冷却结束后重置 anchor。
+        if self.anchor is not None and self.step > 0:
+            recenter_steps = int(getattr(self, "recenter_steps", 0) or 0)
+            recenter_cooldown = float(getattr(self, "recenter_cooldown", 0.0) or 0.0)
+            if recenter_steps > 0:
+                drift = abs(mid_price - self.anchor)
+                trigger = recenter_steps * self.step
+                last_recenter_time = float(getattr(self, "_last_recenter_time", 0.0) or 0.0)
+                if drift >= trigger and (now - last_recenter_time) >= recenter_cooldown:
+                    old_anchor = self.anchor
+                    self.anchor = mid_price
+                    self._last_recenter_time = now
+                    Logger.log(
+                        self.symbol,
+                        "RECENTER",
+                        (
+                            f"magic={self.magic} | "
+                            f"{old_anchor:.{self.digits}f} -> {self.anchor:.{self.digits}f} | "
+                            f"drift={drift:.{self.digits}f} trigger={trigger:.{self.digits}f}"
+                        ),
+                    )
+                    # 重置历史挂单窗口，避免旧 anchor 的网格残留。
+                    self.clear_old_orders()
+
+        # [修复 L-05] neutral 模式下净多头同样可能超出 max_net_vol 上限，
+        # 对冲管理器（做空对冲多头）在 neutral/long 两种模式下均适用。
+        # short 模式的做多对冲属于镜像逻辑，当前实现不覆盖，在此明确排除。
+        if self.hedge_enabled and self.mode in ("long", "neutral") and self.max_net_vol is not None:
+            self._run_hedge_manager(my_positions, tick, predicted_net_vol=exposure.predicted_net_vol)
 
         positions_for_block = my_positions
         if self.mode == "long":
-            positions_for_block = [p for p in my_positions if p.type == mt5.POSITION_TYPE_BUY]
+            if self.hedge_enabled:
+                # [修复 L-12] 对冲模式下将全部持仓（含对冲空头）纳入阻塞层级，
+                # 防止网格在对冲空头所在价位再挂买单，造成持仓混叠。
+                positions_for_block = my_positions
+            else:
+                positions_for_block = [p for p in my_positions if p.type == mt5.POSITION_TYPE_BUY]
         elif self.mode == "short":
             positions_for_block = [p for p in my_positions if p.type == mt5.POSITION_TYPE_SELL]
 
@@ -193,9 +340,9 @@ class GridUpdateMixin:
         if self.step > 0 and self.anchor is not None:
             pos_k_set = {round((p_price - self.anchor) / self.step) for p_price in existing_positions_prices}
 
-        min_dist = max(self.stop_level, self.point * 10) # 最小挂单距离
+        min_dist = max(self.stop_level, self.point * 10)
+        dynamic_buy_window, dynamic_sell_window, inventory_pressure = self._compute_dynamic_windows(exposure.predicted_net_vol)
 
-        # 2. 生成目标网格层级 (围绕 Anchor 固定生成)
         target_buys, target_sells = self.grid_calculator.build_targets(
             anchor=self.anchor,
             step=self.step,
@@ -203,29 +350,58 @@ class GridUpdateMixin:
             max_price=self.max_price,
             bid=tick.bid,
             ask=tick.ask,
-            buy_window=self.buy_window,
-            sell_window=self.sell_window,
+            buy_window=dynamic_buy_window,
+            sell_window=dynamic_sell_window,
             mode=self.mode,
-            recenter_steps=self.recenter_steps,
             min_dist=min_dist,
             blocked_k=pos_k_set,
         )
 
-        if should_log_status and self.max_net_vol is not None and self.lot > 0:
-            long_vol, short_vol, pending_buy_vol, pending_sell_vol, net_vol = self._calc_exposure(
-                my_positions, my_orders
+        target_buys = self._rank_targets_by_utility(
+            side="buy",
+            targets=target_buys,
+            tick=tick,
+            predicted_net_vol=exposure.predicted_net_vol,
+            atr_reference=atr_reference,
+        )
+        target_sells = self._rank_targets_by_utility(
+            side="sell",
+            targets=target_sells,
+            tick=tick,
+            predicted_net_vol=exposure.predicted_net_vol,
+            atr_reference=atr_reference,
+        )
+        target_book = TargetBook(
+            buy_targets=target_buys,
+            sell_targets=target_sells,
+            dynamic_buy_window=dynamic_buy_window,
+            dynamic_sell_window=dynamic_sell_window,
+            inventory_pressure=inventory_pressure,
+        )
+        target_buys = target_book.buy_targets
+        target_sells = target_book.sell_targets
+
+        if should_log_status and self.max_net_vol is not None:
+            Logger.log(
+                self.symbol,
+                "STATUS",
+                (
+                    f"magic={self.magic} | WindowDyn B:{dynamic_buy_window}/{int(self.buy_window)} "
+                    f"S:{dynamic_sell_window}/{int(self.sell_window)} | pressure={inventory_pressure:+.2f}"
+                ),
             )
-            # --- account stop-out buffer (爆仓金额) ---
+
+        if should_log_status and self.max_net_vol is not None and self.lot > 0:
+            # [P-09] 复用入口处已预计算的 exposure，无需重复调用 _calc_exposure
             liq_buffer = None
             try:
-                account = mt5.account_info()
+                account = self._mt5_call(mt5.account_info)
                 if account:
                     equity = float(getattr(account, "equity", 0.0) or 0.0)
                     margin = float(getattr(account, "margin", 0.0) or 0.0)
                     so_mode = getattr(account, "margin_so_mode", None)
                     so_level = getattr(account, "margin_so_so", None)
                     if so_level is not None:
-                        # Stop-out equity threshold
                         if so_mode == getattr(mt5, "ACCOUNT_STOP_OUT_PERCENT", None):
                             stopout_equity = margin * float(so_level) / 100.0
                         else:
@@ -247,17 +423,16 @@ class GridUpdateMixin:
                 current = short_vol + pending_sell_vol
                 remaining = cap - current
             else:
-                if net_vol >= 0:
+                if exposure.predicted_net_vol >= 0:
                     side = "buy"
-                    current = net_vol
-                    remaining = cap - net_vol
+                    current = exposure.predicted_net_vol
+                    remaining = cap - exposure.predicted_net_vol
                 else:
                     side = "sell"
-                    current = -net_vol
-                    remaining = cap + net_vol
+                    current = -exposure.predicted_net_vol
+                    remaining = cap + exposure.predicted_net_vol
 
-            def _cap_cell(label: str, value: str, width: int) -> str:
-                return Logger._pad_display(f"{label}{value}", width)
+            # 优化说明：已移除内嵌函数 _cap_cell
 
             remark = ""
             last_target = None
@@ -270,34 +445,22 @@ class GridUpdateMixin:
 
             if max_orders > 0:
                 targets = target_buys if side == "buy" else target_sells
-                # [FIX] 无论 targets 是否足够，若 max_orders 很大，我们都尝试估算“末档价格”
-                # 之前使用固定 Anchor 计算导致价格严重偏差（3797 vs 4900），现在改用现价推算
-                
                 is_window_limited = (len(targets) < max_orders)
                 
                 if is_window_limited and self.step > 0:
-                    # 窗口不足，需要推算末档价
                     if side == "buy":
-                        # 买单：向下推算。参考价为最近的一个买单（或现价）
                         ref_price = targets[0] if targets else tick.ask
                         last_target = self._normalize_price(ref_price - self.step * (max_orders - 1))
                     else:
-                        # 卖单：向上推算。参考价为最近的一个卖单（或现价）
-                        # target_sells 是降序 [High ... Low]，虽然我们是从 Low 开始挂，
-                        # 但推算“最远”的那个价格时，应该是 Low + (N-1)*Step
                         ref_price = targets[-1] if targets else tick.bid
                         last_target = self._normalize_price(ref_price + self.step * (max_orders - 1))
                     
                     remark = "窗口限制"
                 elif targets:
-                    # 窗口足够覆盖资金上限
                     if side == "buy":
-                        # 买单 [High ... Low]，取第 N 个
                         idx = min(len(targets), max_orders) - 1
                         last_target = targets[idx]
                     else:
-                        # 卖单 [High ... Low]，我们是从 Low (targets[-1]) 开始成交的
-                        # 所以如果有 N 个配额，对应的最远价格是 targets[-N]
                         idx = -min(len(targets), max_orders)
                         last_target = targets[idx]
                 else:
@@ -354,66 +517,71 @@ class GridUpdateMixin:
             cap_msg = f"magic={self.magic} | CAP | " + " | ".join(cells)
             Logger.log(self.symbol, "STATUS", cap_msg)
         
-        # 3. 挂单维护逻辑
-        
         # A. TRIM (清理多余/超界挂单)
         if self.auto_trim:
-            # 按订单类型分组
-            buy_orders = [o for o in my_orders if o.type == mt5.ORDER_TYPE_BUY_LIMIT]
-            sell_orders = [o for o in my_orders if o.type == mt5.ORDER_TYPE_SELL_LIMIT]
-            
-            # 对买单按价格降序排序（价格最高的在前）
-            buy_orders.sort(key=lambda x: x.price_open, reverse=True)
-            # 对卖单按价格升序排序（价格最低的在前）
-            sell_orders.sort(key=lambda x: x.price_open)
-            
-            # 保留价格最近的window数量个订单
-            buy_to_keep = buy_orders[:self.window] if self.window > 0 else []
-            sell_to_keep = sell_orders[:self.window] if self.window > 0 else []
-            
-            # 构建目标价格集合
-            target_set = set(target_buys + target_sells)
+            buy_to_keep, sell_to_keep = self._get_orders_to_keep(my_orders)
+            # [P-08] 用 set + update 替代 set(a)|set(b)，避免创建两个中间集合再合并
+            target_set = set(target_buys)
+            target_set.update(target_sells)
             
             removed_tickets = set()
-            for o in list(my_orders):
+            for o in my_orders:
                 if o.type in (mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_SELL_LIMIT):
                     op = self._normalize_price(o.price_open)
-                    should_remove = False
-
-                    # 检查是否在保留窗口内
-                    if o.type == mt5.ORDER_TYPE_BUY_LIMIT and o in buy_to_keep:
-                        should_remove = False
-                    elif o.type == mt5.ORDER_TYPE_SELL_LIMIT and o in sell_to_keep:
-                        should_remove = False
-                    # 检查是否在目标价格集合内
-                    elif op not in target_set:
-                        should_remove = True
-                    # 检查是否超出价格范围
-                    elif op < self.min_price or op > self.max_price:
-                        should_remove = True
-                    # 检查是否与模式冲突
-                    elif o.type == mt5.ORDER_TYPE_BUY_LIMIT and self.mode == "short":
-                        should_remove = True
-                    elif o.type == mt5.ORDER_TYPE_SELL_LIMIT and self.mode == "long":
-                        should_remove = True
-
+                    is_buy = (o.type == mt5.ORDER_TYPE_BUY_LIMIT)
+                    in_keep_window = (is_buy and o in buy_to_keep) or ((not is_buy) and o in sell_to_keep)
+                    in_target = op in target_set
+                    
+                    # 仅在“窗口内且仍属于本轮目标”时保留。
+                    # 避免旧网格窗口单被保留，同时新网格在邻近价位继续补单导致“相似订单并存”。
+                    if in_keep_window and in_target:
+                        continue
+                        
+                    should_remove = (
+                        (not in_keep_window)
+                        or (not in_target)
+                        or (op < self.min_price)
+                        or (op > self.max_price)
+                        or (is_buy and self.mode == "short")
+                        or ((not is_buy) and self.mode == "long")
+                    )
                     if should_remove:
+                       
                         res = self._dispatch_request({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
-                        if res is not None and res.retcode in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_PLACED):
+                        if (
+                            res is not None
+                            and (not getattr(res, "queued", False))
+                            and res.retcode in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_PLACED)
+                        ):
                             removed_tickets.add(o.ticket)
                             Logger.log(self.symbol, "TRIM", f"安全撤单(越界/模式冲突/目标外): {op}")
+
             if removed_tickets:
                 my_orders = [o for o in my_orders if o.ticket not in removed_tickets]
                 self._index_orders(my_orders)
+                # [P-09] 挂单集合变化时同步更新 exposure，其余情况复用入口缓存值
+                long_vol, short_vol, pending_buy_vol, pending_sell_vol, net_vol = self._calc_exposure(
+                    my_positions, my_orders
+                )
+                predicted_net_vol = self._calc_predicted_net_exposure(
+                    my_positions,
+                    my_orders,
+                    tick=tick,
+                    atr=atr_reference,
+                )
+                exposure = ExposureSnapshot(
+                    long_vol=long_vol,
+                    short_vol=short_vol,
+                    pending_buy_vol=pending_buy_vol,
+                    pending_sell_vol=pending_sell_vol,
+                    net_vol=net_vol,
+                    predicted_net_vol=predicted_net_vol,
+                )
 
         # B. 补单 (带库存风控)
-        
-        # 统计库存
-        long_vol, short_vol, pending_buy_vol, pending_sell_vol, net_vol = self._calc_exposure(my_positions, my_orders)
-        
-        # 统计持仓数量（用于 max_long_pos / max_short_pos 检查）
-        long_pos_count = sum(1 for p in my_positions if p.type == mt5.POSITION_TYPE_BUY)
-        short_pos_count = sum(1 for p in my_positions if p.type == mt5.POSITION_TYPE_SELL)
+        # [P-02/P-09] 使用入口预计算的 exposure 和持仓计数，无需额外遍历
+        long_pos_count = _long_pos_count
+        short_pos_count = _short_pos_count
 
         mode_conflict = False
         if self.mode == "long":
@@ -435,96 +603,68 @@ class GridUpdateMixin:
         placed_count = 0
         placed_buy = 0
         placed_sell = 0
-        skip_buy_exist = 0
-        skip_buy_near = 0
-        skip_buy_pos = 0
-        skip_buy_cap = 0
-        skip_buy_risk = 0
-        skip_sell_exist = 0
-        skip_sell_near = 0
-        skip_sell_pos = 0
-        skip_sell_cap = 0
-        skip_sell_risk = 0
-        
-        if not mode_conflict:
-            buy_result = self._place_side_targets(
-                side="buy",
-                targets=target_buys,
-                existing_prices=existing_buy_prices,
-                market_price=tick.ask,
-                min_dist=min_dist,
-                pos_k_set=pos_k_set,
-                existing_positions_prices=existing_positions_prices,
-                long_vol=long_vol,
-                short_vol=short_vol,
-                pending_buy_vol=pending_buy_vol,
-                pending_sell_vol=pending_sell_vol,
-                net_vol=net_vol,
-                long_pos_count=long_pos_count,
-                short_pos_count=short_pos_count,
-                placed_count=placed_count,
-            )
-            placed_count = buy_result["placed_count"]
-            placed_buy = buy_result["placed_side"]
-            pending_buy_vol = buy_result["pending_buy_vol"]
-            pending_sell_vol = buy_result["pending_sell_vol"]
-            net_vol = buy_result["net_vol"]
-            skip_buy_exist = buy_result["skip_exist"]
-            skip_buy_near = buy_result["skip_near"]
-            skip_buy_pos = buy_result["skip_pos"]
-            skip_buy_cap = buy_result["skip_cap"]
-            skip_buy_risk = buy_result["skip_risk"]
+        skips_stats = {
+            "buy": {"exist": 0, "dupnear": 0, "near": 0, "pos": 0, "cap": 0, "risk": 0},
+            "sell": {"exist": 0, "dupnear": 0, "near": 0, "pos": 0, "cap": 0, "risk": 0},
+        }
 
-            sell_result = self._place_side_targets(
-                side="sell",
-                targets=target_sells,
-                existing_prices=existing_sell_prices,
-                market_price=tick.bid,
-                min_dist=min_dist,
-                pos_k_set=pos_k_set,
-                existing_positions_prices=existing_positions_prices,
-                long_vol=long_vol,
-                short_vol=short_vol,
-                pending_buy_vol=pending_buy_vol,
-                pending_sell_vol=pending_sell_vol,
-                net_vol=net_vol,
-                long_pos_count=long_pos_count,
-                short_pos_count=short_pos_count,
-                placed_count=placed_count,
-            )
-            placed_count = sell_result["placed_count"]
-            placed_sell = sell_result["placed_side"]
-            pending_buy_vol = sell_result["pending_buy_vol"]
-            pending_sell_vol = sell_result["pending_sell_vol"]
-            net_vol = sell_result["net_vol"]
-            skip_sell_exist = sell_result["skip_exist"]
-            skip_sell_near = sell_result["skip_near"]
-            skip_sell_pos = sell_result["skip_pos"]
-            skip_sell_cap = sell_result["skip_cap"]
-            skip_sell_risk = sell_result["skip_risk"]
+        if not mode_conflict:
+            sides_to_process = [
+                ("buy", target_buys, existing_buy_prices, tick.ask),
+                ("sell", target_sells, existing_sell_prices, tick.bid),
+            ]
+            
+            for side, targets, existing_prices, market_price in sides_to_process:
+                result = self._place_side_targets(
+                    side=side,
+                    targets=targets,
+                    existing_prices=existing_prices,
+                    market_price=market_price,
+                    min_dist=min_dist,
+                    pos_k_set=pos_k_set,
+                    existing_positions_prices=existing_positions_prices,
+                    long_vol=long_vol,
+                    short_vol=short_vol,
+                    pending_buy_vol=pending_buy_vol,
+                    pending_sell_vol=pending_sell_vol,
+                    net_vol=net_vol,
+                    predicted_net_vol=exposure.predicted_net_vol,
+                    tick=tick,
+                    atr_for_prob=atr_reference,
+                    long_pos_count=long_pos_count,
+                    short_pos_count=short_pos_count,
+                    placed_count=placed_count,
+                )
+                
+                placed_count = result["placed_count"]
+                pending_buy_vol = result["pending_buy_vol"]
+                pending_sell_vol = result["pending_sell_vol"]
+                net_vol = result["net_vol"]
+                predicted_net_vol = result["predicted_net_vol"]
+                exposure = ExposureSnapshot(
+                    long_vol=long_vol,
+                    short_vol=short_vol,
+                    pending_buy_vol=pending_buy_vol,
+                    pending_sell_vol=pending_sell_vol,
+                    net_vol=net_vol,
+                    predicted_net_vol=predicted_net_vol,
+                )
+                
+                if side == "buy": placed_buy = result["placed_side"]
+                else: placed_sell = result["placed_side"]
+
+                skips_stats[side] = {
+                    "exist": result["skip_exist"],
+                    "dupnear": result["skip_dupnear"],
+                    "near": result["skip_near"],
+                    "pos": result["skip_pos"],
+                    "cap": result["skip_cap"],
+                    "risk": result["skip_risk"],
+                }
 
         if should_log_status:
-            def _fmt_skip(label, exist, near, pos, cap, risk):
-                parts = []
-                if exist:
-                    parts.append(f"exist={exist}")
-                if near:
-                    parts.append(f"near={near}")
-                if pos:
-                    parts.append(f"pos={pos}")
-                if cap:
-                    parts.append(f"cap={cap}")
-                if risk:
-                    parts.append(f"risk={risk}")
-                if not parts:
-                    return ""
-                return f"{label}({', '.join(parts)})"
-
-            skip_sections = [
-                _fmt_skip("B", skip_buy_exist, skip_buy_near, skip_buy_pos, skip_buy_cap, skip_buy_risk),
-                _fmt_skip("S", skip_sell_exist, skip_sell_near, skip_sell_pos, skip_sell_cap, skip_sell_risk),
-            ]
-            skip_sections = [s for s in skip_sections if s]
+            # 优化说明：单行推导式完成解析，无需中途构建包含空字符的中间态列表
+            skip_sections = [s for s in (_fmt_skip("B", skips_stats["buy"]), _fmt_skip("S", skips_stats["sell"])) if s]
             if skip_sections:
                 Logger.log(
                     self.symbol,

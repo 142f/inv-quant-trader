@@ -1,35 +1,67 @@
-# Auto-extracted from core/strategy_lib.py during refactor.
 import MetaTrader5 as mt5
 import numpy as np
 import time
-from core.runtime.datafeed import DataFeed
+
+from core.runtime import DataFeed
+
 
 class GridAdaptiveMixin:
+    def _get_mapped_tf(self, tf_str: str) -> int:
+        return self._TIMEFRAME_MAP.get(str(tf_str or "M15").upper(), mt5.TIMEFRAME_M15)
+
     def _resolve_timeframe(self):
-        timeframe = str(self.atr_timeframe or "M15").upper()
-        return self._TIMEFRAME_MAP.get(timeframe, mt5.TIMEFRAME_M15)
+        return self._get_mapped_tf(self.atr_timeframe)
 
     def _resolve_adaptive_timeframe(self):
-        timeframe = str(self.adaptive_timeframe or self.atr_timeframe or "M15").upper()
-        return self._TIMEFRAME_MAP.get(timeframe, mt5.TIMEFRAME_M15)
+        return self._get_mapped_tf(self.adaptive_timeframe or self.atr_timeframe)
 
-    def _calculate_atr_series(self, tr, period: int, mode: str) -> np.ndarray:
-        period = max(1, int(period))
-        if len(tr) < period:
+    def _calculate_atr_series(self, tr: np.ndarray, period: int, mode: str) -> np.ndarray:
+        p = max(1, period)
+        tr_len = len(tr)
+        if tr_len < p:
             return np.array([], dtype=float)
-        mode = str(mode or "wilder").lower()
-        if mode == "sma":
-            atr = np.convolve(tr, np.ones(period), "valid") / period
-            return atr
 
-        alpha = 1.0 / period if mode == "wilder" else 2.0 / (period + 1.0)
-        atr_values = []
-        current_atr = float(np.mean(tr[:period]))
-        atr_values.append(current_atr)
-        for i in range(period, len(tr)):
-            current_atr = (current_atr * (1.0 - alpha)) + (tr[i] * alpha)
-            atr_values.append(current_atr)
-        return np.array(atr_values, dtype=float)
+        m = str(mode or "wilder").lower()
+        if m == "sma":
+            return np.convolve(tr, np.ones(p), "valid") / p
+
+        alpha = 1.0 / p if m == "wilder" else 2.0 / (p + 1.0)
+        out_len = tr_len - p + 1
+        atr_series = np.empty(out_len, dtype=float)
+
+        current_atr = float(np.mean(tr[:p]))
+        atr_series[0] = current_atr
+
+        n_tail = tr_len - p
+        if n_tail > 0:
+            decay = 1.0 - alpha
+            tail = tr[p:].astype(float)
+            decay_powers = decay ** np.arange(n_tail)
+            atr_series[1:] = (
+                current_atr * decay_powers * decay
+                + alpha * decay_powers * np.cumsum(tail / decay_powers)
+            )
+        return atr_series
+
+    @staticmethod
+    def _robust_zscore(series: np.ndarray, value: float) -> float:
+        if series is None or len(series) == 0:
+            return 0.0
+        median = float(np.median(series))
+        mad = float(np.median(np.abs(series - median)))
+        if mad <= 1e-12:
+            std = float(np.std(series))
+            if std <= 1e-12:
+                return 0.0
+            return (float(value) - median) / std
+        return (float(value) - median) / (1.4826 * mad)
+
+    @staticmethod
+    def _smooth_factor(current: float | None, target: float, alpha: float = 0.35) -> float:
+        a = min(0.9, max(0.05, float(alpha)))
+        if current is None:
+            return float(target)
+        return float(current) * (1.0 - a) + float(target) * a
 
     def _apply_atr_targets(self, atr_value: float, *, step_mult: float = 1.0) -> None:
         if atr_value is None or atr_value <= 0 or self.atr_factor <= 0:
@@ -51,7 +83,8 @@ class GridAdaptiveMixin:
         self.tp_dist = _clamp_and_apply(self.base_tp_dist, self.tp_dist)
 
     def _maybe_adapt_params(self):
-        if not self.adaptive_enabled or not self.use_atr:
+        # adaptive 模块独立于 use_atr 开关；仅由 adaptive_enabled 控制。
+        if not self.adaptive_enabled:
             return
 
         lookback = max(50, int(self.adaptive_lookback))
@@ -76,77 +109,83 @@ class GridAdaptiveMixin:
             return
         self._last_adapt_bar_time = last_closed_time
 
-        # Drop the last incomplete bar.
-        rates = rates[:-1]
-        highs = rates["high"][1:]
-        lows = rates["low"][1:]
-        close_prev = rates["close"][:-1]
-        tr = np.maximum(highs - lows, np.maximum(abs(highs - close_prev), abs(lows - close_prev)))
+        rates_comp = rates[:-1]
+        tr = self._get_tr_vectorized(rates_comp)
+
         atr_series = self._calculate_atr_series(tr, self.atr_period, self.atr_mode)
         if atr_series.size == 0:
             return
 
         atr_current = float(atr_series[-1])
-        q_low = float(np.quantile(atr_series, self.adaptive_quantile_low))
-        q_high = float(np.quantile(atr_series, self.adaptive_quantile_high))
-
-        # Step/tp scaling by volatility regime.
-        step_mult = 1.0
-        if atr_current <= q_low:
-            step_mult = self.adaptive_step_mult_low
-        elif atr_current >= q_high:
-            step_mult = self.adaptive_step_mult_high
-
-        self._apply_atr_targets(atr_current, step_mult=step_mult)
-
-        # Lot scaling inversely to ATR, with caps.
         atr_median = float(np.median(atr_series))
-        if atr_current > 0 and self.base_lot > 0:
-            lot_mult = atr_median / atr_current
-            lot_mult = max(self.adaptive_lot_min_mult, min(self.adaptive_lot_max_mult, lot_mult))
-            self.lot = max(0.0, self.base_lot * lot_mult)
+        z = self._robust_zscore(atr_series, atr_current)
+        tanh_z = float(np.tanh(z))
 
-        # Range update based on recent high/low + ATR buffer.
+        # Continuous mapping for step multiplier.
+        step_low = max(1e-6, min(float(self.adaptive_step_mult_low), float(self.adaptive_step_mult_high)))
+        step_high = max(step_low, max(float(self.adaptive_step_mult_low), float(self.adaptive_step_mult_high)))
+        step_center = (step_low + step_high) * 0.5
+        step_amp = (step_high - step_low) * 0.5
+        target_step_mult = step_center + step_amp * tanh_z
+        target_step_mult = max(step_low, min(step_high, target_step_mult))
+        self._adaptive_step_mult_state = self._smooth_factor(
+            getattr(self, "_adaptive_step_mult_state", None),
+            target_step_mult,
+            alpha=0.35,
+        )
+        self._apply_atr_targets(atr_current, step_mult=self._adaptive_step_mult_state)
+
+        # High volatility (z>0) -> reduce lot; low volatility (z<0) -> increase lot.
+        if atr_current > 0 and self.base_lot > 0:
+            lot_low = max(1e-6, min(float(self.adaptive_lot_min_mult), float(self.adaptive_lot_max_mult)))
+            lot_high = max(lot_low, max(float(self.adaptive_lot_min_mult), float(self.adaptive_lot_max_mult)))
+            lot_center = (lot_low + lot_high) * 0.5
+            lot_amp = (lot_high - lot_low) * 0.5
+            target_lot_mult = lot_center - lot_amp * tanh_z
+            target_lot_mult = max(lot_low, min(lot_high, target_lot_mult))
+            self._adaptive_lot_mult_state = self._smooth_factor(
+                getattr(self, "_adaptive_lot_mult_state", None),
+                target_lot_mult,
+                alpha=0.35,
+            )
+            self.lot = max(0.0, self.base_lot * self._adaptive_lot_mult_state)
+
+        # Cache ATR for other runtime modules (e.g. spread relative fuse / fill probability).
+        self._last_atr_value = atr_current
+        self._last_atr_time = time.time()
+
         buffer = atr_current * self.adaptive_range_buffer_atr
-        self.min_price = float(np.min(rates["low"])) - buffer
-        self.max_price = float(np.max(rates["high"])) + buffer
+        computed_min = float(np.min(rates_comp["low"])) - buffer
+        computed_max = float(np.max(rates_comp["high"])) + buffer
+
+        user_min = getattr(self, "_user_min_price", 0.0)
+        user_max = getattr(self, "_user_max_price", float("inf"))
+        self.min_price = max(computed_min, user_min)
+        self.max_price = min(computed_max, user_max)
+
+    @staticmethod
+    def _get_tr_vectorized(rates: np.ndarray) -> np.ndarray:
+        h = rates["high"][1:]
+        l = rates["low"][1:]
+        pc = rates["close"][:-1]
+        return np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
 
     def _calculate_atr(self):
-        """Standard ATR calculation based on history to avoid intra-bar recursion errors."""
         current_time = time.time()
         if current_time - self._last_atr_time < self.atr_update_seconds:
             return self._last_atr_value
 
-        # Determine lookback length
-        # We need enough history for EMA/Wilder to converge from a simple SMA seed.
-        # 5x period is usually sufficient (weight of seed < 1%).
         lookback = max(self.atr_period * 5, 100)
-
         rates = self._mt5_call(mt5.copy_rates_from_pos, self.symbol, self._resolve_timeframe(), 0, lookback + 1)
 
-        # Check data sufficiency
         if rates is None or len(rates) < self.atr_period + 2:
             return self._last_atr_value
 
-        # Calculate True Range (TR) using completed bars only.
-        # rates are in chronological order; drop the last (incomplete) bar.
-        rates = rates[:-1]
-        high = rates["high"][1:]
-        low = rates["low"][1:]
-        close_prev = rates["close"][:-1]
-
-        tr = np.maximum(high - low, np.abs(high - close_prev))
-        tr = np.maximum(tr, np.abs(low - close_prev))
-
-        # We need at least 'period' data points
+        tr = self._get_tr_vectorized(rates[:-1])
         if len(tr) < self.atr_period:
             return self._last_atr_value
 
-        mode = str(self.atr_mode or "wilder").lower()
-        raw_atr = float(DataFeed._calculate_raw_atr(tr, self.atr_period, mode))
-
-        # Apply optional output smoothing (Low-pass filter on the output only)
+        raw_atr = float(DataFeed._calculate_raw_atr(tr, self.atr_period, str(self.atr_mode or "wilder").lower()))
         self._last_atr_value = DataFeed._smooth_atr(raw_atr, self._last_atr_value, self.atr_smooth)
-
         self._last_atr_time = current_time
         return self._last_atr_value

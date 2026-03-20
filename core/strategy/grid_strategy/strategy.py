@@ -2,17 +2,48 @@
 
 from __future__ import annotations
 
+import time
+import MetaTrader5 as mt5
+
 from core.logger import Logger
+from core.strategy.grid import InventoryWindowPolicy, RelativeSpreadFusePolicy, UtilityOrderSelector
 from core.strategy.components import GridCalculator, RiskManager
 
+TIMEFRAME_MAP = {
+    "M1": mt5.TIMEFRAME_M1,
+    "M5": mt5.TIMEFRAME_M5,
+    "M15": mt5.TIMEFRAME_M15,
+    "M30": mt5.TIMEFRAME_M30,
+    "H1": mt5.TIMEFRAME_H1,
+    "H4": mt5.TIMEFRAME_H4,
+    "D1": mt5.TIMEFRAME_D1,
+}
+
+VALID_MODES = {"neutral", "long", "short"}
+
+def as_optional(value, cast):
+    return cast(value) if value is not None else None
+
+def build_stats_state(magic: int) -> dict:
+    return {
+        "magic": magic,
+        "start_time": time.time(),
+        "last_reset_time": time.time(),
+        "long_profitable_count": 0,
+        "long_profitable_amount": 0.0,
+        "short_profitable_count": 0,
+        "short_profitable_amount": 0.0,
+        "last_stats_update_time": 0,
+    }
+
 from .adaptive import GridAdaptiveMixin
-from .constants import TIMEFRAME_MAP, VALID_MODES
 from .hedge import GridHedgeMixin
-from .init_helpers import as_optional, build_stats_state
 from .orders import GridOrdersMixin
-from .runtime import GridRuntimeMixin
-from .state_stats import GridStateStatsMixin
-from .symbol_runtime import GridSymbolMixin
+from .runtime_mixins import (
+    GridRuntimeMixin,
+    GridStateStatsMixin,
+    GridSymbolMixin,
+)
 from .update import GridUpdateMixin
 
 
@@ -76,7 +107,6 @@ class GridStrategy(
         max_short_vol=None,
         max_net_vol=None,
         max_spread_points=None,
-        extreme_mode="freeze",
         extreme_cooldown=30,
         max_new_orders_per_update=10,
         hedge_enabled=False,
@@ -148,7 +178,6 @@ class GridStrategy(
             max_short_vol=max_short_vol,
             max_net_vol=max_net_vol,
             max_spread_points=max_spread_points,
-            extreme_mode=extreme_mode,
             extreme_cooldown=extreme_cooldown,
             max_new_orders_per_update=max_new_orders_per_update,
         )
@@ -200,6 +229,9 @@ class GridStrategy(
         self.window = int(window)
         self.min_price = float(min_p)
         self.max_price = float(max_p)
+        # [修复 L-06] 保留用户配置的原始硬边界，供 adaptive 动态范围更新时做 clamp 用。
+        self._user_min_price = float(min_p)
+        self._user_max_price = float(max_p)
         self.enabled = enabled
         self.pause_until = 0
         self.use_atr = use_atr
@@ -267,6 +299,9 @@ class GridStrategy(
         self._action_collector = None
         self.grid_calculator = GridCalculator(self._normalize_price)
         self.risk_manager = RiskManager()
+        self._spread_fuse_policy = RelativeSpreadFusePolicy()
+        self._inventory_window_policy = InventoryWindowPolicy()
+        self._order_selector = UtilityOrderSelector()
 
     def _init_anchor_and_caps(
         self,
@@ -280,7 +315,6 @@ class GridStrategy(
         max_short_vol,
         max_net_vol,
         max_spread_points,
-        extreme_mode,
         extreme_cooldown,
         max_new_orders_per_update,
     ):
@@ -294,7 +328,6 @@ class GridStrategy(
         self.max_short_vol = as_optional(max_short_vol, float)
         self.max_net_vol = as_optional(max_net_vol, float)
         self.max_spread_points = as_optional(max_spread_points, float)
-        self.extreme_mode = extreme_mode
         self.extreme_cooldown = float(extreme_cooldown)
         self.max_new_orders_per_update = int(max_new_orders_per_update)
 
@@ -336,15 +369,24 @@ class GridStrategy(
     def _init_runtime_state(self):
         self._last_atr_value = None
         self._last_atr_time = 0
-        self._last_tick_time = 0
         self._last_adapt_bar_time = 0
+        self._adaptive_step_mult_state = 1.0
+        self._adaptive_lot_mult_state = 1.0
         self._last_status_log_time = 0
         self._status_log_interval = 60
+        self._spread_fuse_active = False
+        self._spread_rel_atr_enter = 0.35
+        self._spread_rel_mid_enter = 0.0030
+        self._spread_rel_atr_exit = 0.25
+        self._spread_rel_mid_exit = 0.0020
+        self._spread_fuse_hold_seconds = max(2.0, min(10.0, self.extreme_cooldown * 0.25))
         self._stats = build_stats_state(self.magic)
         self._order_profit = {}
         self._order_type = {}
         self._last_deal_time = self._stats["last_reset_time"]
         self._last_deal_ticket = 0
+        # [P-12] _index_orders 增量更新所需的上次 ticket 集合快照
+        self._last_order_tickets = None
 
     def _normalize_mode(self, mode):
         normalized = str(mode or "neutral").strip().lower()
