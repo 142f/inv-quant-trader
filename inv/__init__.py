@@ -1,13 +1,15 @@
-"""量化研究与回测系统 v2.0
+"""量化研究与回测系统（inv-quant-trader）
 
 目录结构:
     domain/         领域模型、枚举、协议与配置
-    strategy/       策略框架与多策略实现（动量、均值回归、突破、网格）
+    strategy/       策略框架与多策略实现（动量、均值回归、突破、网格、行情自适应）
     backtest/       严格时间序列回测引擎、参数优化器、Walk-Forward 验证
     pipeline/       标准化阶段流水线（数据加载→信号→回测→评估→报告）
     broker/         券商适配器接口
     data/           行情数据提供商
     engine/         引擎调度与风控
+    cli.py          统一命令行入口（python -m inv ...）
+    doctor.py       环境自检
 
 核心原则：
     1. 禁止未来数据 —— 每步仅使用已闭合 K 线
@@ -16,7 +18,7 @@
     4. 参数实验 —— 20+ 组参数组合，Walk-Forward 验证
 """
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 # 领域层（核心）
 from inv.domain import (

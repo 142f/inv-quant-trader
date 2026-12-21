@@ -1,5 +1,9 @@
+# 纸面/回测/研究必需
+numpy
+pandas
+pyarrow
+pyyaml
+# 实盘与旧版网格链路（MetaTrader5 官方包仅支持 Windows）
 MetaTrader5
 python-dotenv
-pyyaml
 cryptography
-numpy

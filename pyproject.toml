@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inv-quant-trader"
+version = "2.1.0"
+description = "面向 BTC/ETH/XAU 的量化交易系统：自适应多策略研究、严格因果回测、纸面与 MT5 实盘执行"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.26",
+  "pandas>=2.0",
+  "PyYAML>=6.0",
+  "pyarrow>=15.0",
+]
+
+[project.optional-dependencies]
+# 实盘与旧版网格链路所需（MetaTrader5 官方包仅提供 Windows 版本）
+live = [
+  "MetaTrader5>=5.0; platform_system == 'Windows'",
+  "cryptography>=41.0",
+  "python-dotenv>=1.0",
+]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+inv-quant = "inv.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["core*", "inv*"]
+namespaces = false
+
+[tool.pytest.ini_options]
+# 默认只收集 tests/，避免把本地随包的 依赖/pyarrow 当成测试目录
+testpaths = ["tests"]
+norecursedirs = ["依赖", ".git", "__pycache__", ".pytest_cache", "reports", "logs", "运行状态", ".venv", "venv"]
+addopts = "-ra"

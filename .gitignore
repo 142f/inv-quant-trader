@@ -23,8 +23,11 @@ venv/
 env/
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
 reports/
-tests/
 依赖/
 # ==========================================
 # 日志与交易数据 (Logs & Data)
@@ -32,6 +35,7 @@ tests/
 *.log
 logs/
 **/logs/*.log
+运行状态/
 *.csv
 *.sqlite3
 
