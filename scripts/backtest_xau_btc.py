@@ -1,7 +1,7 @@
 """执行 XAUUSD/BTCUSD 标准化只读历史回测。
 
-示例：
-    python backtest_xau_btc.py --xau-suffix .a --btc-suffix .a --output-dir reports/backtests
+示例（在仓库根目录执行）：
+    python scripts/backtest_xau_btc.py --xau-suffix .a --btc-suffix .a --output-dir reports/backtests
 
 该入口不读取策略配置、不创建交易指令，也不会调用 ``order_send``。它只连接已登录的
 MT5 终端以取得公开的历史行情和品种规格。
@@ -16,6 +16,10 @@ from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 import MetaTrader5 as mt5
 

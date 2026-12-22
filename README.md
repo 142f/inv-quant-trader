@@ -2,7 +2,7 @@
 
 > 面向 **BTC / ETH / XAU** 的量化交易系统：七类行情自适应策略、严格因果回测、封存研究验收、Paper 纸面会话与 MT5 实盘执行。
 
-> 更名说明：本项目原名 `inv`，现已更名为 **inv-quant-trader**（本地目录 `E:\Project\inv-quant-trader`，GitHub 仓库 `142f/inv-quant-trader`）。
+> 更名说明：本项目原名 `inv`，现已更名为 **inv-quant-trader**（GitHub 仓库 `142f/inv-quant-trader`）。
 > 为避免破坏封存验收绑定的 `implementation_hash()` 与既有导入，**Python 包名仍保留 `inv`**，`import inv` / `from inv...` 写法不变。
 
 ## 核心能力
@@ -29,15 +29,25 @@ inv-quant-trader/
 │   └── 交易会话.py / 实盘适配.py / 仓位风控.py / 组合验证.py / 历史行情.py 等
 ├── core/                      # 旧版网格实盘链路与研究基准（兼容保留）
 ├── config/公开运行配置.json    # 公开运行配置（品种映射、参数、风控）
+├── scripts/                   # 辅助脚本（从仓库根目录执行，见 scripts/README.md）
+│   ├── backtest_xau_btc.py    # XAU/BTC 只读历史回测（需登录 MT5 终端）
+│   ├── 性能验证.py             # CVaR 数值一致性与性能基准
+│   ├── 压力验证.py             # 持仓状态下极端冲击验证
+│   ├── 研究补充验证.py         # 开发段组合、成本归因与相关性验证
+│   └── README.md              # 脚本用途、命令与产物位置
+├── docs/
+│   ├── 项目结构说明.md         # 目录职责、路径契约与维护边界
+│   └── archive/               # 历史评审与验收文档
 ├── 交易运行.py                 # 交易入口：paper / backtest / live
-├── 策略研究.py                 # 研究入口：development / finalize
+├── 策略研究.py                 # 研究入口：development / finalize（哈希绑定，禁止移动）
 ├── run.py                     # 兼容入口：main() 转发交易运行；legacy_main() 旧版网格
-├── backtest_xau_btc.py        # XAU/BTC 只读历史回测（需登录 MT5 终端）
-├── 性能验证.py / 压力验证.py / 研究补充验证.py / 验证测试.py / 生成改造报告.py  # 辅助验证脚本
 ├── tests/                     # 离线回归测试（pytest / unittest）
-├── reports/                   # 研究产出与验收结论（运行时生成，默认不入库）
+├── reports/                   # 运行时生成的研究产出与验收结论（默认不入库）
+├── logs/ / 运行状态/           # 运行时日志与实盘状态（默认不入库）
 └── pyproject.toml             # 打包、依赖、pytest 配置
 ```
+
+目录职责、路径契约和不可移动文件清单见 [`docs/项目结构说明.md`](docs/项目结构说明.md)。
 
 ## 环境要求与安装
 
@@ -110,12 +120,12 @@ Live 模式默认关闭，必须**同时**满足以下条件才会真正连接 M
 ## 测试
 
 ```powershell
-python -m pytest            # 默认仅收集 tests/，自动忽略 依赖/ 等目录
-python 验证测试.py           # 可选：按旧方式生成 reports/改造验证/测试结果.json
+python -m pytest            # 默认仅收集 tests/，忽略 reports/logs/缓存目录
 ```
 
 - CI：`.github/workflows/ci.yml` 在 `windows-latest` + Python 3.10 上运行 `python -m pytest`。
-- 辅助验证脚本：`性能验证.py`、`压力验证.py`、`研究补充验证.py`、`生成改造报告.py`、`backtest_xau_btc.py`（各自带 docstring 说明，保持原样可用）。
+- 辅助验证脚本已统一迁入 `scripts/`，需在仓库根目录运行（例如 `python scripts/性能验证.py`）；各脚本用途与产物见 [`scripts/README.md`](scripts/README.md)。
+- 运行期生成物统一放在 `reports/`、`logs/`、`运行状态/`，均已在 `.gitignore` 中忽略，不纳入版本库。
 
 ## 与 inv-trend-platform 的关系
 

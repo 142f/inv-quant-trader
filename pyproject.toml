@@ -33,7 +33,7 @@ include = ["core*", "inv*"]
 namespaces = false
 
 [tool.pytest.ini_options]
-# 默认只收集 tests/，避免把本地随包的 依赖/pyarrow 当成测试目录
+# 默认只收集 tests/，忽略生成物与缓存目录
 testpaths = ["tests"]
-norecursedirs = ["依赖", ".git", "__pycache__", ".pytest_cache", "reports", "logs", "运行状态", ".venv", "venv"]
+norecursedirs = [".git", "__pycache__", ".pytest_cache", "reports", "logs", "运行状态", ".venv", "venv"]
 addopts = "-ra"

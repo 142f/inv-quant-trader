@@ -1,8 +1,15 @@
 """开发段组合、成本归因和资产相关性验证，不读取封存段生成策略结果。"""
 import argparse
 import json
+import sys
 from dataclasses import replace
+from pathlib import Path
 from statistics import median
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
 import pandas as pd
 from 策略研究 import aligned_history,OUTPUT,save,costs,public_spec,run_case,summary
 from inv.paths import default_history_dir

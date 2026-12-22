@@ -1,6 +1,13 @@
 """在固定种子行情及已持仓条件下验证极端冲击，不用无持仓结果冒充压力通过。"""
 from dataclasses import replace
 import json
+import sys
+from pathlib import Path
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
 from inv.backtest.engine import BacktestEngine
 from inv.domain.models import Bar,Signal,SignalType
 from inv.domain.settings import StrategySettings
