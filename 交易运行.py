@@ -8,6 +8,7 @@ import time
 
 from inv.backtest.engine import BacktestEngine
 from inv.domain.settings import StrategySettings
+from inv.paths import default_history_dir
 from inv.strategy.行情自适应 import AdaptiveStrategy, FAMILIES, causal_features
 from inv.仓位风控 import RiskPolicy
 from inv.交易会话 import TradingSession
@@ -26,7 +27,8 @@ def main(argv=None):
     parser.add_argument('--timeframe',choices=['D1','H4'],default='D1')
     parser.add_argument('--family',choices=FAMILIES,default='regime_adaptive')
     parser.add_argument('--config',default='config/公开运行配置.json')
-    parser.add_argument('--history',default=r'E:\Project\inv-trend-trading\data')
+    parser.add_argument('--history',default=default_history_dir(),
+                        help='历史行情数据目录（默认取环境变量 INV_HISTORY_DIR，否则使用同级 inv-trend-platform/data，兼容旧名 inv-trend-trading/data）')
     parser.add_argument('--cycles',type=int,default=1)
     parser.add_argument('--interval',type=float,default=1)
     parser.add_argument('--max-seconds',type=float,default=0)
