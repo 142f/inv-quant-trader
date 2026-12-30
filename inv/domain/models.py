@@ -241,6 +241,12 @@ class PerformanceMetrics:
     cvar: float
     annualized_return: float = 0.0
     calmar_ratio: float = 0.0
+    # 以下字段为后补的风险与交易质量指标，全部带默认值，保证既有构造点兼容。
+    max_drawdown_duration: int = 0
+    max_consecutive_losses: int = 0
+    var_95: float = 0.0
+    skewness: float = 0.0
+    kurtosis: float = 0.0
 
 
 # ===========================================================================

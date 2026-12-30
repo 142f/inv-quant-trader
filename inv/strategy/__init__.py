@@ -5,10 +5,12 @@ from .manager import StrategyManager
 from .momentum import MomentumStrategy
 from .mean_reversion import MeanReversionStrategy
 from .breakout import BreakoutStrategy
+from .turtle import DonchianTurtleStrategy, donchian_features
 from .grid_planner import GridPlanner
 
 __all__ = [
     "BaseStrategy", "StrategyManager",
     "MomentumStrategy", "MeanReversionStrategy",
     "BreakoutStrategy", "GridPlanner",
+    "DonchianTurtleStrategy", "donchian_features",
 ]

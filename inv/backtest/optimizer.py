@@ -231,22 +231,40 @@ class WalkForwardOptimizer:
         window_size: int = 252,  # 约 1 年日线数据
         test_size: int = 63,  # 约 3 个月
         step_size: int = 63,  # 步长 3 个月
+        expanding: bool = True,
     ) -> None:
+        """初始化 Walk-Forward 验证器。
+
+        参数:
+            expanding: True（默认，保持历史行为）表示训练窗从序列起点不断扩张；
+                False 表示固定长度训练窗向前滚动（RollingWalkForward）。
+        """
         self.optimizer = optimizer
         self.window_size = int(window_size)
         self.test_size = int(test_size)
         self.step_size = int(step_size)
+        self.expanding = bool(expanding)
         if self.window_size <= 0 or self.test_size <= 0 or self.step_size <= 0:
             raise ValueError("Walk-Forward 窗口和步长必须为正整数")
+        # 最近一次 run() 按窗口先后顺序记录的样本外权益曲线（每窗取最优参数）。
+        self.oos_curves: list[list[float]] = []
 
     def windows(self, total_bars: int) -> list[WalkForwardWindow]:
-        """生成滚动窗口索引列表。"""
+        """生成滚动窗口索引列表。
+
+        expanding=True 时训练起点恒为 0（扩张窗）；
+        expanding=False 时训练起点为 test_start-window_size（固定长度滚动窗）。
+        """
         windows_list = []
         test_start = self.window_size
         while test_start + self.test_size <= total_bars:
+            if self.expanding:
+                train_start = 0
+            else:
+                train_start = max(0, test_start - self.window_size)
             windows_list.append(WalkForwardWindow(
-                train_start=0,
-                train_end=test_start,  # 训练用所有历史数据
+                train_start=train_start,
+                train_end=test_start,
                 test_start=test_start,
                 test_end=test_start + self.test_size,
             ))
@@ -276,6 +294,8 @@ class WalkForwardOptimizer:
         wfs = self.windows(total)
 
         all_results: list[OptimizationResult] = []
+        # 每次运行重置，按窗口顺序保存最优参数对应的 OOS 权益曲线。
+        self.oos_curves = []
 
         for w_idx, window in enumerate(wfs):
             train_bars = bars_list[window.train_start:window.train_end]
@@ -294,7 +314,7 @@ class WalkForwardOptimizer:
             )
 
             # 取最优的几组参数在测试集上验证
-            for best in train_results[:in_sample_best_n]:
+            for best_index, best in enumerate(train_results[:in_sample_best_n]):
                 strategy = self.optimizer.strategy_factory(best.params)
                 settings = (
                     self.optimizer.settings_factory(best.params)
@@ -311,12 +331,73 @@ class WalkForwardOptimizer:
                     result=test_result,
                     score=test_score,
                 ))
+                # 每个窗口仅记录训练集排名第一的参数的 OOS 权益，供拼接使用。
+                if best_index == 0:
+                    self.oos_curves.append(list(test_result.equity_curve))
 
             if progress_callback:
                 progress_callback(w_idx + 1, len(wfs))
 
         all_results.sort(reverse=True)
         return all_results
+
+
+class RollingWalkForward(WalkForwardOptimizer):
+    """固定长度训练窗的滚动 Walk-Forward。
+
+    与默认扩张窗（WalkForwardOptimizer(expanding=True)）不同，
+    每个训练窗口只保留最近 window_size 根 K 线，避免远期数据持续累积。
+    """
+
+    def __init__(
+        self,
+        optimizer: ParameterOptimizer,
+        window_size: int = 252,
+        test_size: int = 63,
+        step_size: int = 63,
+    ) -> None:
+        super().__init__(
+            optimizer,
+            window_size=window_size,
+            test_size=test_size,
+            step_size=step_size,
+            expanding=False,
+        )
+
+
+def stitch_oos_equity(
+    segment_curves: Sequence[Sequence[float]],
+    initial_equity: float | None = None,
+) -> list[float]:
+    """把各 Walk-Forward 窗口的样本外权益曲线按时间顺序拼接为一条连续曲线。
+
+    每个分段独立回测时起点权益可能不同，这里按“上一段末权益 = 下一段初权益”
+    做比例缩放，并跳过相邻分段重复的首点，避免权益跳变或重复计数。
+
+    参数:
+        segment_curves: 按窗口先后排列的权益曲线序列。
+        initial_equity: 拼接起点权益；None 时取第一段第一个值。
+
+    返回:
+        拼接后的权益列表；没有有效分段时返回空列表。
+    """
+    curves = [list(curve) for curve in segment_curves if curve]
+    if not curves:
+        return []
+
+    current_equity = float(initial_equity) if initial_equity is not None else float(curves[0][0])
+    stitched: list[float] = []
+    for index, curve in enumerate(curves):
+        first_value = float(curve[0])
+        scale = current_equity / first_value if abs(first_value) > 1e-15 else 1.0
+        adjusted = [value * scale for value in curve]
+        if index == 0:
+            stitched.extend(adjusted)
+        else:
+            # 第一段末点与下一段缩放后的首点重合，跳过重复首点。
+            stitched.extend(adjusted[1:])
+        current_equity = adjusted[-1]
+    return stitched
 
 
 def find_best_params(
@@ -343,6 +424,7 @@ def params_summary(results: list[OptimizationResult], top_n: int = 10) -> str:
 
 __all__ = [
     "ParameterGrid", "ParameterOptimizer",
-    "WalkForwardOptimizer", "OptimizationResult",
+    "WalkForwardOptimizer", "RollingWalkForward", "OptimizationResult",
+    "stitch_oos_equity",
     "find_best_params", "params_summary",
 ]

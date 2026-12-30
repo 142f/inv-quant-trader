@@ -10,11 +10,22 @@ from statistics import median
 
 from inv.backtest.engine import BacktestEngine
 from inv.backtest.optimizer import ParameterGrid
+from inv.backtest.statistics import (
+    benjamini_hochberg,
+    evaluate_significance,
+)
 from inv.domain.models import SymbolSpec
 from inv.domain.settings import StrategySettings
 from inv.strategy.行情自适应 import AdaptiveStrategy, FAMILIES, causal_features
 from inv.交易会话 import TradingSession
 from inv.历史行情 import load_history
+from inv.实验记录 import (
+    append_run_index,
+    build_run_manifest,
+    manifest_sidecar_name,
+    normalize_datasets,
+    write_manifest,
+)
 
 OUTPUT=Path('reports/改造验证')
 
@@ -25,7 +36,8 @@ def implementation_hash():
     for folder in ('inv/backtest','inv/domain','inv/strategy'):
         paths.extend(Path(folder).glob('*.py'))
     paths.extend(Path(p) for p in ('inv/交易会话.py','inv/仓位风控.py','inv/组合验证.py',
-                                   'inv/研究基准.py','inv/历史行情.py','策略研究.py'))
+                                   'inv/研究基准.py','inv/历史行情.py','inv/实验记录.py',
+                                   '策略研究.py'))
     digest=hashlib.sha256()
     for path in sorted(paths):
         digest.update(str(path).encode('utf-8'))
@@ -91,13 +103,37 @@ def clean(value):
     return value
 
 
-def save(name,payload):
+def save(name,payload,manifest=None):
+    """保存研究 JSON；传入 manifest 时同步写同名 .manifest.json 清单。"""
     OUTPUT.mkdir(parents=True,exist_ok=True)
     (OUTPUT/name).write_text(json.dumps(clean(payload),ensure_ascii=False,indent=2),encoding='utf-8')
+    if manifest is not None:
+        write_manifest(OUTPUT,manifest_sidecar_name(name),manifest)
 
 
-def aligned_history(root):
-    history=load_history(root)
+def collect_unverified_markers(history):
+    """汇总探索性放行数据集的质量标记，供 payload 显式标注。"""
+    markers=[]
+    for (asset,tf),(_bars,meta) in history.items():
+        if meta.get('quality_gate')=='exploratory_override':
+            markers.append(dict(
+                dataset=f'{asset}/{tf}',
+                quality_status=meta.get('quality_status',[]),
+                quality_flags=meta.get('quality_flags',[]),
+                blockers=meta.get('quality_blockers',[]),
+                sha256=meta.get('sha256'),
+                version=meta.get('version'),
+            ))
+    return markers
+
+
+def aligned_history(root, *, require_curated=True):
+    """对齐各资产周期时间范围；默认走严格数据质量门禁。
+
+    require_curated=False 仅用于显式标注的探索性分析，
+    元数据中会写入 quality_gate='exploratory_override'。
+    """
+    history=load_history(root,require_curated=require_curated)
     for tf in ('D1','H4'):
         group=[history[(asset,tf)][0] for asset in ('BTC','ETH','XAU') if (asset,tf) in history]
         if not group: continue
@@ -111,12 +147,30 @@ def aligned_history(root):
 
 
 def develop(args):
-    history=aligned_history(args.history)
+    # 默认严格数据质量门禁；显式 --allow-unverified-source 仅用于探索性分析。
+    history=aligned_history(args.history,require_curated=not args.allow_unverified_source)
+    unverified_markers=collect_unverified_markers(history)
     candidates=ParameterGrid(dict(spacing=[.3,.5,.8,1,1.5,2],levels=[3,5,7,10,15,20],
                                  entry=[1.5,2],stop=[2,3],trend_adx=[20,25,30])).sample(args.candidates,42)
     result=dict(seed=42,initial_equity=5000,max_leverage=10,drawdown_target=.25,implementation_hash=implementation_hash(),
                 phase='development',candidates=candidates,datasets={},cases=[],missing_timeframes=['5m','15m','30m','1H'],
                 cost_assumptions={a:costs(a) for a in ('BTC','ETH','XAU')})
+    if args.allow_unverified_source:
+        # 显式放行：记录标记清单与探索性结论，绝不写经济/来源通过结论。
+        result['source_override']=True
+        result['unverified_markers']=unverified_markers
+        result['quality_conclusion']='未核验来源数据：本次开发仅为显式标注的探索性分析，不得作为经济结论或来源验收依据'
+    # 可复现运行清单：先建对象，数据集元数据在循环中持续刷新。
+    manifest=build_run_manifest(
+        'development',
+        params=vars(args),
+        data_datasets=result['datasets'],
+        seed=42,
+        implementation_hash=result['implementation_hash'],
+        extra=dict(source_override=bool(args.allow_unverified_source),
+                   unverified_markers=unverified_markers),
+    )
+    result['run_id']=manifest['run_id']
     for (asset,tf),(bars,meta) in history.items():
         seal=int(len(bars)*.8)
         # 封存段不送入特征计算；元数据仅记录其边界。
@@ -143,7 +197,14 @@ def develop(args):
             best=max(trials,key=lambda row:row['rank'])
             case=dict(asset=asset,timeframe=tf,family=family,selected=best['params'],rank=best['rank'],
                       eligible=best['eligible'],trials=trials)
-            case['development']=summary(run_case(asset,family,development,features,best['params'],0,n))
+            development_result=run_case(asset,family,development,features,best['params'],0,n)
+            case['development']=summary(development_result)
+            # 统计显著性：优先使用逐笔交易净盈亏；交易不足时退化为权益收益率。
+            trade_pnls=[t.net_pnl for t in development_result.trades]
+            significance_returns=trade_pnls if len(trade_pnls)>=2 else list(development_result.equity_curve)
+            trial_count=len(candidates)*len(FAMILIES)
+            case['significance']=evaluate_significance(
+                significance_returns,trials=trial_count,seed=42)
             if args.sensitivity:
                 neighbors=[]
                 for factor in (.9,1.1):
@@ -155,9 +216,27 @@ def develop(args):
                 case['sensitivity']=neighbors
                 case['cost_stress']=summary(run_case(asset,family,development,features,best['params'],windows[-1][0],n,3))
                 case['eligible']=case['eligible'] and all(r['eligible'] and r['calmar']>0 for r in neighbors)
+            # 新增更严格的显著性门槛：原 rank 与阈值不变，仅允许进一步否决。
+            case['eligible']=bool(case['eligible']) and bool(case['significance']['significant'])
             result['cases'].append(case)
-            print(f'{asset}/{tf} {family}: validated={best["eligible"]}, trades={case["development"]["trade_count"]}',flush=True)
-            save(args.output,result)
+            print(f'{asset}/{tf} {family}: validated={best["eligible"]}, '
+                  f'significant={case["significance"]["significant"]}, '
+                  f'trades={case["development"]["trade_count"]}',flush=True)
+            # 每次落盘前刷新清单中的数据集哈希/质量字段。
+            manifest['datasets']=normalize_datasets(result['datasets'])
+            save(args.output,result,manifest=manifest)
+    # 对全部 case 的原始 p 值做 Benjamini-Hochberg 多重检验校正。
+    p_values=[case.get('significance',{}).get('p_value',1.0) for case in result['cases']]
+    adjusted_pvalues=benjamini_hochberg(p_values)
+    for case,adjusted in zip(result['cases'],adjusted_pvalues):
+        if 'significance' in case:
+            case['significance']['p_adjusted']=adjusted
+            case['significance']['bh_significant']=adjusted<0.05
+    result['multiple_testing']=dict(
+        method='Benjamini-Hochberg',alpha=0.05,n=len(p_values),
+        adjusted_pvalues=adjusted_pvalues,
+        significant_indices=[index for index,value in enumerate(adjusted_pvalues) if value<0.05],
+    )
     # 不采用全开发段收益重新选择策略。
     result['selection']={}
     for asset in ('BTC','ETH','XAU'):
@@ -165,7 +244,11 @@ def develop(args):
         best=max(eligible,key=lambda row:row['rank']) if eligible else None
         result['selection'][asset]=dict(timeframe=best['timeframe'],family=best['family'],params=best['selected']) if best and best['rank'][0]>0 else None
     result['protocol_hash']=hashlib.sha256(json.dumps(candidates,sort_keys=True).encode()).hexdigest()
-    save(args.output,result)
+    manifest['datasets']=normalize_datasets(result['datasets'])
+    manifest['extra']['protocol_hash']=result['protocol_hash']
+    manifest['extra']['multiple_testing']=result['multiple_testing']
+    save(args.output,result,manifest=manifest)
+    append_run_index(OUTPUT,manifest)
 
 
 def finalize(args):
@@ -175,9 +258,12 @@ def finalize(args):
     final_path=OUTPUT/args.output
     if final_path.exists():
         raise ValueError('最终封存样本已验收，禁止覆盖或再次调参；原结果应保留')
-    history=aligned_history(args.history)
+    # finalize 默认严格拒绝未核验数据；显式开关仅用于探索性封存分析。
+    history=aligned_history(args.history,require_curated=not args.allow_unverified_source)
+    unverified_markers=collect_unverified_markers(history)
     rows=[]
     curves={}
+    trial_count=len(development.get('candidates',[]))*len(FAMILIES)
     for case in development['cases']:
         asset,tf=case['asset'],case['timeframe']
         bars,meta=history[(asset,tf)]
@@ -186,14 +272,25 @@ def finalize(args):
         start=locked['seal_index']
         features=causal_features(bars)
         result=run_case(asset,case['family'],bars,features,case['selected'],start,len(bars))
+        trade_pnls=[t.net_pnl for t in result.trades]
+        significance_returns=trade_pnls if len(trade_pnls)>=2 else list(result.equity_curve)
+        significance=evaluate_significance(significance_returns,trials=trial_count,seed=42)
         row=dict(asset=asset,timeframe=tf,family=case['family'],params=case['selected'],metrics=summary(result),
-                 development_eligible=case['eligible'])
+                 development_eligible=case['eligible'],significance=significance)
         rows.append(row)
         selection=development['selection'].get(asset)
         if selection and selection['family']==case['family'] and selection['timeframe']==tf:
             curves[asset]=result.diagnostics['daily_equity']
     payload=dict(phase='sealed_acceptance',development_file=args.lock,protocol_hash=development['protocol_hash'],
                  selection=development['selection'],cases=rows)
+    if args.allow_unverified_source:
+        # 显式探索性放行：写入来源标记与结论限制，绝不写经济/来源通过结论。
+        payload['source_override']=True
+        payload['unverified_markers']=unverified_markers
+        payload['acceptance_status']='exploratory_override'
+        payload['quality_conclusion']='未核验来源数据：封存段结果仅为显式标注的探索性分析，不得作为经济结论或来源验收依据'
+    else:
+        payload['acceptance_status']='curated_acceptance'
     from inv.组合验证 import portfolio_replay
     from inv.研究基准 import benchmarks
     payload['benchmarks']={}
@@ -205,7 +302,23 @@ def finalize(args):
     end=min(d['end'] for d in development['datasets'].values())
     payload['portfolio']=portfolio_replay(history,development['selection'],start_time=start,end_time=end,
                                          spec_factory=public_spec,cost_factory=costs)
-    save(args.output,payload)
+    manifest=build_run_manifest(
+        'sealed_acceptance',
+        params=vars(args),
+        data_datasets=development.get('datasets',{}),
+        seed=42,
+        implementation_hash=development.get('implementation_hash'),
+        extra=dict(
+            development_file=args.lock,
+            protocol_hash=development.get('protocol_hash'),
+            source_override=bool(args.allow_unverified_source),
+            unverified_markers=unverified_markers,
+            acceptance_status=payload['acceptance_status'],
+        ),
+    )
+    payload['run_id']=manifest['run_id']
+    save(args.output,payload,manifest=manifest)
+    append_run_index(OUTPUT,manifest)
     print('封存验收完成，结果已锁定',flush=True)
 
 
@@ -215,6 +328,8 @@ def main():
     parser.add_argument('--phase',choices=['development','finalize'],default='development')
     parser.add_argument('--candidates',type=int,default=4)
     parser.add_argument('--sensitivity',action='store_true')
+    parser.add_argument('--allow-unverified-source',action='store_true',default=False,
+                        help='显式允许使用未通过质量门禁的数据做探索性分析；默认严格拒绝，且不得据此写来源/经济通过结论')
     parser.add_argument('--output',default='开发研究.json')
     parser.add_argument('--lock',default='开发研究.json')
     args=parser.parse_args()

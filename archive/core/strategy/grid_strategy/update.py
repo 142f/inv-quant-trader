@@ -3,8 +3,8 @@ import MetaTrader5 as mt5
 import time
 from core.domain.models import ExposureSnapshot, MarketSnapshot, TargetBook
 from core.logger import Logger
-from core.strategy.grid import RelativeSpreadFusePolicy
-from core.strategy.components import RangeAction
+from archive.core.strategy.grid import RelativeSpreadFusePolicy
+from archive.core.strategy.components import RangeAction
 
 
 def _fmt_skip(label: str, stats: dict) -> str:

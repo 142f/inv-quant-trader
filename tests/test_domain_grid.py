@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 
 from core.domain import MarketSnapshot, StrategySettings, SymbolSpec
-from core.strategy.grid_v2 import GridPlanner, GridState, HedgePlanner, Inventory
+from archive.core.strategy.grid_v2 import GridPlanner, GridState, HedgePlanner, Inventory
 
 
 class GridPlannerTests(unittest.TestCase):

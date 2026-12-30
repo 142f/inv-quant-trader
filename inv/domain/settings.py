@@ -127,6 +127,8 @@ class StrategySettings:
     breakout_lookback: int = 20
     breakout_atr_mult: float = 2.0
     breakout_confirmation_bars: int = 1
+    # 固定止盈 = ATR × breakout_atr_mult × 该倍数；None 或 <=0 表示关闭固定止盈
+    breakout_take_profit_mult: float | None = 2.0
 
     # --- 仓位管理 ---
     risk_per_trade: float = 0.01  # 每笔交易风险比例
@@ -134,6 +136,18 @@ class StrategySettings:
     max_short_vol: float | None = None
     max_long_vol: float | None = None
     max_gross_vol: float | None = None
+
+    # --- W2-P1-1 行情迟滞/多周期确认（默认 1/0/False 保持旧行为） ---
+    regime_confirm_bars: int = 1       # 连续 N 根同 regime 才切换
+    regime_cooldown_bars: int = 0       # 切换后冷却根数，冷却内不反向翻转
+    higher_timeframe_filter: bool = False  # 开启后只允许顺高周期趋势方向入场
+
+    # --- W2-P1-2 出场机制（默认 0/0.0 关闭，不改变旧交易结果） ---
+    max_holding_bars: int = 0          # 最大持仓根数，0=关闭；超时按下一根开盘平仓
+    time_stop_min_bars: int = 0         # 时间止损生效前至少持仓根数（防止开仓即被扫）
+    partial_tp_fraction: float = 0.0   # 分批止盈比例（0~1），0=关闭
+    partial_tp_atr: float = 0.0        # TP1 距离（ATR 倍数），<=0 关闭
+    breakeven_atr: float = 0.0          # 盈利激活保本的 ATR 倍数；0=仅 TP1 后移保本
 
     @property
     def strategy_id(self) -> str:
@@ -169,14 +183,28 @@ class StrategySettings:
             breakout_lookback=int(values.get("breakout_lookback", 20)),
             breakout_atr_mult=float(values.get("breakout_atr_mult", 2.0)),
             breakout_confirmation_bars=int(values.get("breakout_confirmation_bars", 1)),
+            breakout_take_profit_mult=_optional_float(values.get("breakout_take_profit_mult", 2.0)),
             risk_per_trade=float(values.get("risk_per_trade", 0.01)),
             max_net_vol=_optional_float(values.get("max_net_vol")),
             max_short_vol=_optional_float(values.get("max_short_vol")),
             max_long_vol=_optional_float(values.get("max_long_vol")),
             max_gross_vol=_optional_float(values.get("max_gross_vol")),
+            regime_confirm_bars=max(1, int(float(values.get("regime_confirm_bars", 1) or 1))),
+            regime_cooldown_bars=max(0, int(float(values.get("regime_cooldown_bars", 0) or 0))),
+            higher_timeframe_filter=_as_bool(values.get("higher_timeframe_filter", False)),
+            max_holding_bars=max(0, int(float(values.get("max_holding_bars", 0) or 0))),
+            time_stop_min_bars=max(0, int(float(values.get("time_stop_min_bars", 0) or 0))),
+            partial_tp_fraction=float(values.get("partial_tp_fraction", 0.0) or 0.0),
+            partial_tp_atr=float(values.get("partial_tp_atr", 0.0) or 0.0),
+            breakeven_atr=float(values.get("breakeven_atr", 0.0) or 0.0),
             legacy=values,
             risk=RiskSettings.from_mapping(values),
         )
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any] | None) -> "StrategySettings":
+        """兼容调用方使用 ``from_mapping`` 命名；与 :meth:`from_legacy` 等价。"""
+        return cls.from_legacy(raw or {})
 
 
 __all__ = ["RiskSettings", "StrategySettings"]

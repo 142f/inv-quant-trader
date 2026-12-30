@@ -3,7 +3,7 @@
 用法：
     python -m inv trade [交易运行参数...]     交易入口：paper（默认）/ backtest / live
     python -m inv research [策略研究参数...]  封存研究入口：development（默认）/ finalize
-    python -m inv legacy [run.py 参数...]    旧版 MT5 网格执行器（core 链路）
+    python -m inv legacy [run.py 参数...]    旧版 MT5 网格执行器（archive 链路，非 v0.1 主干）
     python -m inv doctor                      环境自检
     python -m inv version                     显示版本
 
@@ -24,7 +24,7 @@ from inv import __version__
 _COMMANDS = {
     "trade": "交易入口（paper/backtest/live），等价于 python 交易运行.py",
     "research": "策略研究入口（development/finalize），等价于 python 策略研究.py",
-    "legacy": "旧版 MT5 网格执行器（core 链路），对应 run.legacy_main",
+    "legacy": "旧版 MT5 网格执行器（archive 链路，非 v0.1 主干），对应 run.legacy_main",
     "doctor": "环境自检：依赖、行情目录、运行配置与封存验收状态",
     "version": "显示版本号",
 }
@@ -104,7 +104,7 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
         prog="inv-quant",
-        description="inv-quant-trader 统一命令行入口（BTC/ETH/XAU 量化交易系统）",
+        description="inv-quant-trader 统一命令行入口（BTC/XAU 量化交易系统，MT5，运行品种以公开运行配置为准）",
         epilog="例如：python -m inv trade --mode paper --symbol BTC --timeframe D1",
     )
     parser.add_argument("-V", "--version", action="version",

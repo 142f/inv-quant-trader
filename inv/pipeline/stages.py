@@ -280,13 +280,26 @@ class ReportGenerationStage(PipelineStageProtocol):
                 result, self.strategy_name, detailed=True
             )
 
+        from inv.pipeline.html_report import render_pipeline_html_report
+
+        report_html = render_pipeline_html_report(
+            result,
+            strategy_name=self.strategy_name,
+            symbol=stage_input.symbol,
+            evaluation=evaluation,
+            report_text=report_text,
+        )
+
         return StageOutput(
             stage_name=self._name,
             symbol=stage_input.symbol,
             timestamp=stage_input.end_time,
-            data={"report_text": report_text, "report_html": ""},
+            data={"report_text": report_text, "report_html": report_html},
             metrics=evaluation,
-            diagnostics={"report_length": len(report_text)},
+            diagnostics={
+                "report_length": len(report_text),
+                "report_html_length": len(report_html),
+            },
         )
 
 

@@ -12,7 +12,7 @@ from math import sqrt
 from typing import Iterable, Mapping, Sequence
 
 from core.domain import CommandAction, MarketSnapshot, RiskSettings, StrategySettings, SymbolSpec
-from core.strategy.grid_v2 import GridPlanner, GridState, Inventory
+from archive.core.strategy.grid_v2 import GridPlanner, GridState, Inventory
 
 from .history import HistoricalTick, InstrumentSpec
 from .metrics import calculate_metrics

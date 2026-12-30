@@ -1,15 +1,21 @@
 {
   "magic": 260922,
-  "symbols": {"BTC": "BTCUSD", "ETH": "ETHUSD", "XAU": "XAUUSD"},
+  "symbols": {"BTC": "BTCUSDm", "XAU": "XAUUSDm"},
+  "portfolio_weights": {"BTC": 0.5, "XAU": 0.5},
   "parameters": {"spacing": 1.0, "levels": 3, "entry": 1.5, "stop": 3.0, "trend_adx": 25},
   "risk": {
-    "max_leverage": 10.0,
-    "max_margin_usage": 0.5,
+    "max_leverage": 5.0,
+    "max_margin_usage": 1.0,
     "max_drawdown": 0.25,
     "max_daily_loss": 0.05,
     "risk_per_trade": 0.01,
-    "max_asset_exposure": 2.0,
-    "max_portfolio_exposure": 3.0,
-    "maintenance_margin": 0.5
+    "max_asset_exposure": 5.0,
+    "max_portfolio_exposure": 5.0,
+    "maintenance_margin": 0.5,
+    "min_margin_level": 200.0,
+    "max_consecutive_losses": 4,
+    "cooldown_bars": 6,
+    "weekend_flat": true,
+    "max_spread_points": 50.0
   }
 }

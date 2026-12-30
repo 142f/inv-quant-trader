@@ -9,8 +9,8 @@ from core.logger import Logger
 from core.runtime import DataFeed
 from core.infra import FileStateRepository
 from core.domain import StrategySettings
-from core.strategy.grid import UtilityOrderSelector
-from core.strategy.grid_strategy.strategy import GridStrategy
+from archive.core.strategy.grid import UtilityOrderSelector
+from archive.core.strategy.grid_strategy.strategy import GridStrategy
 
 # ── 配置归一化 (Config normalization) ──────────────────────────────────────────
 

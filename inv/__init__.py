@@ -36,6 +36,7 @@ from inv.strategy import (
     BaseStrategy, StrategyManager,
     MomentumStrategy, MeanReversionStrategy,
     BreakoutStrategy, GridPlanner,
+    DonchianTurtleStrategy,
 )
 
 # 回测
@@ -67,6 +68,7 @@ __all__ = [
     "BaseStrategy", "StrategyManager",
     "MomentumStrategy", "MeanReversionStrategy",
     "BreakoutStrategy", "GridPlanner",
+    "DonchianTurtleStrategy",
     # 回测
     "BacktestEngine", "ParameterOptimizer",
     "WalkForwardOptimizer", "ParameterGrid",

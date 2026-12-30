@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from core.runtime import DataFeed, Runner
-from core.strategy.manager import build_strategy
+from archive.core.strategy.manager import build_strategy
 
 
 class _Lock:

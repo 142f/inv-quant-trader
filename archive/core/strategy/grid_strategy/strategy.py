@@ -6,8 +6,8 @@ import time
 import MetaTrader5 as mt5
 
 from core.logger import Logger
-from core.strategy.grid import InventoryWindowPolicy, RelativeSpreadFusePolicy, UtilityOrderSelector
-from core.strategy.components import GridCalculator, RiskManager
+from archive.core.strategy.grid import InventoryWindowPolicy, RelativeSpreadFusePolicy, UtilityOrderSelector
+from archive.core.strategy.components import GridCalculator, RiskManager
 
 TIMEFRAME_MAP = {
     "M1": mt5.TIMEFRAME_M1,

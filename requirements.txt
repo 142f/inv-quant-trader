@@ -1,9 +1,9 @@
-# 纸面/回测/研究必需
-numpy
-pandas
-pyarrow
-pyyaml
-# 实盘与旧版网格链路（MetaTrader5 官方包仅支持 Windows）
-MetaTrader5
-python-dotenv
-cryptography
+# 纸面/回测/研究必需（版本下限与 pyproject.toml [project.dependencies] 对齐）
+numpy>=1.26
+pandas>=2.0
+pyarrow>=15.0
+pyyaml>=6.0
+# 实盘与旧版网格链路（MetaTrader5 官方包仅提供 Windows 轮子，非 Windows 自动跳过）
+MetaTrader5>=5.0; platform_system == "Windows"
+python-dotenv>=1.0
+cryptography>=41.0

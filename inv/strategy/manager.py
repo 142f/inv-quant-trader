@@ -6,9 +6,8 @@ from typing import Any
 
 from inv.strategy.base import BaseStrategy
 from inv.strategy.momentum import MomentumStrategy
-from inv.strategy.mean_reversion import MeanReversionStrategy
 from inv.strategy.breakout import BreakoutStrategy
-from inv.strategy.grid_planner import GridPlanner
+from inv.strategy.turtle import DonchianTurtleStrategy
 
 
 class StrategyManager:
@@ -38,17 +37,13 @@ class StrategyManager:
         return cls._registry.get(strategy_id)
 
 
-# 注册内置策略
+# v0.1 主干（breakout 暂留，供固定止盈 A/B 对照）
 StrategyManager.register("momentum", MomentumStrategy)
-StrategyManager.register("mean_reversion", MeanReversionStrategy)
+StrategyManager.register("turtle", DonchianTurtleStrategy)
 StrategyManager.register("breakout", BreakoutStrategy)
-StrategyManager.register("grid", GridPlanner)
 
-# 别名
-StrategyManager.register("trend", MomentumStrategy)
-StrategyManager.register("bollinger", MeanReversionStrategy)
-StrategyManager.register("donchian", BreakoutStrategy)
-StrategyManager.register("grid_trading", GridPlanner)
+# 兼容上一轮已接入交易入口的别名
+StrategyManager.register("donchian_turtle", DonchianTurtleStrategy)
 
 
 __all__ = ["StrategyManager"]

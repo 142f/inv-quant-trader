@@ -46,10 +46,19 @@ def parse_args(argv=None):
 
 def legacy_main(argv=None):
     """保留旧接口供显式兼容调用；默认入口使用无账户纸面运行。"""
+    # 旧 core 链路已冻结维护：仅修复安全缺陷、不新增功能；新功能请使用统一入口。
+    # 弃用提示输出到 stderr，避免污染 stdout 上的 JSON/脚本解析结果。
+    print(
+        "【弃用提示】python -m inv legacy 对应旧 core 网格链路，现已冻结维护，"
+        "仅修复安全缺陷、不新增功能；新功能请使用 python -m inv trade/research。"
+        "退役边界见 docs/旧链路退役边界.md。",
+        file=sys.stderr,
+        flush=True,
+    )
     from core.logger import Logger
     from core.broker import MT5Broker
     from core.infra import ConfigRepository
-    from core.strategy.manager import StrategyManager
+    from archive.core.strategy.manager import StrategyManager
     from core.runtime import Runner
     args = parse_args(argv)
 

@@ -8,21 +8,25 @@
 
 from .engine import BacktestEngine
 from .optimizer import (
-    ParameterOptimizer, WalkForwardOptimizer,
+    ParameterOptimizer, WalkForwardOptimizer, RollingWalkForward,
     ParameterGrid, OptimizationResult,
-    find_best_params, params_summary,
+    find_best_params, params_summary, stitch_oos_equity,
 )
 from .metrics import calculate_metrics
 from .reporter import BacktestReporter
+from . import statistics
 
 __all__ = [
     "BacktestEngine",
     "ParameterOptimizer",
     "WalkForwardOptimizer",
+    "RollingWalkForward",
     "ParameterGrid",
     "OptimizationResult",
     "find_best_params",
     "params_summary",
+    "stitch_oos_equity",
     "calculate_metrics",
     "BacktestReporter",
+    "statistics",
 ]

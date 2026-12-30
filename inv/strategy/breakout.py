@@ -62,6 +62,12 @@ class BreakoutStrategy(BaseStrategy):
         timestamp = self._get_timestamp(bars, current_index)
         atr = self._calc_atr(bars, current_index, settings.atr_period)
         atr_value = atr or (channel_high - channel_low) * 0.1
+        tp_mult = settings.breakout_take_profit_mult
+        tp_offset = (
+            atr_value * settings.breakout_atr_mult * tp_mult
+            if tp_mult is not None and tp_mult > 0
+            else None
+        )
 
         # 确认突破：连续 confirmation_bars 根收盘价在通道外
         confirmed_breakout_up = all(c > channel_high for c in closes[-confirmation:])
@@ -73,7 +79,7 @@ class BreakoutStrategy(BaseStrategy):
         # 突破买入
         if confirmed_breakout_up and not has_long:
             sl = current_close - atr_value * settings.breakout_atr_mult
-            tp = current_close + atr_value * settings.breakout_atr_mult * 2
+            tp = None if tp_offset is None else current_close + tp_offset
             strength = (current_close - channel_high) / (atr_value + 1e-12)
             confidence = min(1.0, max(0.3, strength / 3.0))
             return [
@@ -93,7 +99,7 @@ class BreakoutStrategy(BaseStrategy):
         # 突破卖出
         if confirmed_breakout_down and not has_short:
             sl = current_close + atr_value * settings.breakout_atr_mult
-            tp = current_close - atr_value * settings.breakout_atr_mult * 2
+            tp = None if tp_offset is None else current_close - tp_offset
             strength = (channel_low - current_close) / (atr_value + 1e-12)
             confidence = min(1.0, max(0.3, strength / 3.0))
             return [

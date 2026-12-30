@@ -86,6 +86,13 @@ def calculate_metrics(
     # Calmar 比率
     calmar = annualized_return / max(max_drawdown, 1e-12) if max_drawdown > 0 else 0.0
 
+    # 回撤持续周期、最大连亏笔数、VaR95、偏度与峰度
+    max_drawdown_duration = _max_drawdown_duration(equity)
+    max_consecutive_losses = _max_consecutive_losses(pnl)
+    var_95 = _var_95(returns)
+    skewness = _skewness(returns)
+    kurtosis = _excess_kurtosis(returns)
+
     return PerformanceMetrics(
         net_profit=net_profit,
         volatility=volatility,
@@ -102,6 +109,11 @@ def calculate_metrics(
         cvar=cvar,
         annualized_return=annualized_return,
         calmar_ratio=calmar,
+        max_drawdown_duration=max_drawdown_duration,
+        max_consecutive_losses=max_consecutive_losses,
+        var_95=var_95,
+        skewness=skewness,
+        kurtosis=kurtosis,
     )
 
 
@@ -139,6 +151,74 @@ def _cvar(returns: list[float], quantile: float) -> float:
     return abs(float(np.mean(worst)))
 
 
+def _max_drawdown_duration(equity: list[float]) -> int:
+    """计算最长回撤持续周期数：权益低于历史峰值的连续 K 线根数。
+
+    权益重新回到或超过峰值时，当前回撤持续计数清零；若期末仍未恢复，
+    持续到最后一根 K 线。
+    """
+    if not equity:
+        return 0
+    peak = equity[0]
+    current_duration = 0
+    longest = 0
+    for value in equity:
+        if value >= peak:
+            peak = value
+            current_duration = 0
+        else:
+            current_duration += 1
+            longest = max(longest, current_duration)
+    return longest
+
+
+def _max_consecutive_losses(pnl: list[float]) -> int:
+    """计算最大连续亏损笔数（净盈亏严格小于 0 记为一笔亏损，持平中断连亏）。"""
+    current = 0
+    longest = 0
+    for value in pnl:
+        if value < 0:
+            current += 1
+            longest = max(longest, current)
+        else:
+            current = 0
+    return longest
+
+
+def _var_95(returns: list[float]) -> float:
+    """计算 95% VaR（正值表示的损失幅度，取收益分布 5% 分位数的绝对值）。"""
+    if not returns:
+        return 0.0
+    values = np.asarray(returns, dtype=float)
+    quantile = float(np.quantile(values, 0.05))
+    return abs(quantile)
+
+
+def _skewness(returns: list[float]) -> float:
+    """计算总体偏度（三阶标准化矩）；样本不足或零方差时返回 0。"""
+    if len(returns) < 3:
+        return 0.0
+    values = np.asarray(returns, dtype=float)
+    mean = float(values.mean())
+    std = float(values.std(ddof=0))
+    if std <= 1e-15:
+        return 0.0
+    return float(np.mean(((values - mean) / std) ** 3))
+
+
+def _excess_kurtosis(returns: list[float]) -> float:
+    """计算超额峰度（四阶标准化矩减 3）；样本不足或零方差时返回 0。"""
+    if len(returns) < 4:
+        return 0.0
+    values = np.asarray(returns, dtype=float)
+    mean = float(values.mean())
+    std = float(values.std(ddof=0))
+    if std <= 1e-15:
+        return 0.0
+    standardized = (values - mean) / std
+    return float(np.mean(standardized ** 4) - 3.0)
+
+
 def metrics_summary(metrics: PerformanceMetrics) -> str:
     """生成可读的绩效摘要。"""
     return (
@@ -153,7 +233,12 @@ def metrics_summary(metrics: PerformanceMetrics) -> str:
         f"利润因子: {metrics.profit_factor:>6.2f}  "
         f"交易次数: {metrics.trade_count:>6d}  "
         f"成本占比: {metrics.cost_ratio:>6.2%}  "
-        f"CVaR: {metrics.cvar:>6.2%}"
+        f"CVaR: {metrics.cvar:>6.2%}\n"
+        f"最长回撤持续: {metrics.max_drawdown_duration:>6d} 周期  "
+        f"最大连亏: {metrics.max_consecutive_losses:>6d} 笔  "
+        f"VaR95: {metrics.var_95:>6.2%}  "
+        f"偏度: {metrics.skewness:>6.2f}  "
+        f"超额峰度: {metrics.kurtosis:>6.2f}"
     )
 
 

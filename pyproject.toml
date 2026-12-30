@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "inv-quant-trader"
 version = "2.1.0"
-description = "面向 BTC/ETH/XAU 的量化交易系统：自适应多策略研究、严格因果回测、纸面与 MT5 实盘执行"
+description = "面向 BTC/XAU（MetaTrader 5）的量化交易系统：自适应多策略研究、严格因果回测、纸面与 MT5 实盘执行（运行品种以公开运行配置为准）"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -22,14 +22,19 @@ live = [
   "cryptography>=41.0",
   "python-dotenv>=1.0",
 ]
-test = ["pytest>=8.0"]
+# 离线测试、覆盖率与基础静态检查
+test = [
+  "pytest>=8.0",
+  "pytest-cov>=5.0",
+  "ruff>=0.6",
+]
 
 [project.scripts]
 inv-quant = "inv.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["core*", "inv*"]
+include = ["core*", "inv*", "archive*"]
 namespaces = false
 
 [tool.pytest.ini_options]
@@ -37,3 +42,25 @@ namespaces = false
 testpaths = ["tests"]
 norecursedirs = [".git", "__pycache__", ".pytest_cache", "reports", "logs", "运行状态", ".venv", "venv"]
 addopts = "-ra"
+
+[tool.coverage.run]
+# 仅统计 inv 主包；缓存与生成物不是源码，不纳入覆盖率
+source = ["inv"]
+omit = [
+  "*/__pycache__/*",
+  "*.pyc",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
+[tool.ruff]
+# 与 requires-python 对齐；行宽沿用项目既有宽松风格，避免大面积格式化告警
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+# 只启用语法错误（E9）与 Pyflakes 未使用导入/未定义名（F）等基础规则，
+# 不启用风格类规则，避免历史代码产生海量告警。
+select = ["E9", "F"]

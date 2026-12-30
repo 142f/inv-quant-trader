@@ -3,7 +3,7 @@ from bisect import bisect_left, insort
 import MetaTrader5 as mt5
 import time
 from core.logger import Logger
-from core.strategy.grid.exposure_model import calc_predicted_net_exposure, estimate_fill_probability
+from archive.core.strategy.grid.exposure_model import calc_predicted_net_exposure, estimate_fill_probability
 from .runtime_mixins import iter_filling_candidates
 
 class GridOrdersMixin:

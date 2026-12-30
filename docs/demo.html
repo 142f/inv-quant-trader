@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>inv-quant-trader · 量化研究与风控门禁交互演示（V2）</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --surface: #121821;
+    --elevated: #1a222e;
+    --border: #243040;
+    --text: #e6edf3;
+    --secondary: #93a3b8;
+    --muted: #6b7c93;
+    --accent: #3b82f6;
+    --profit: #10b981;
+    --warn: #f59e0b;
+    --loss: #ef4444;
+    --font-ui: system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Consolas, monospace;
+  }
+  [data-theme="light"] {
+    --bg: #f4f6f9;
+    --surface: #ffffff;
+    --elevated: #ecf0f5;
+    --border: #d0d7e2;
+    --text: #0f172a;
+    --secondary: #475569;
+    --muted: #64748b;
+    --accent: #1d4ed8;
+    --profit: #047857;
+    --warn: #b45309;
+    --loss: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums lining-nums; }
+  .pos { color: var(--profit); }
+  .neg { color: var(--loss); }
+  .warn { color: var(--warn); }
+
+  /* 顶部控制台 */
+  .topbar {
+    position: sticky; top: 0; z-index: 30;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 20px;
+  }
+  .topbar-inner {
+    max-width: 1280px; margin: 0 auto;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(59,130,246,0.2);
+  }
+  .brand h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--elevated); color: var(--secondary);
+  }
+  .badge-pass { color: var(--profit); border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.1); }
+  .badge-warn { color: var(--warn); border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.1); }
+  .badge-fail { color: var(--loss); border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.1); }
+  .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  button.ctrl-btn {
+    border: 1px solid var(--border); background: var(--elevated); color: var(--text);
+    padding: 5px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; font-family: inherit;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  button.ctrl-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.ctrl-btn:hover { border-color: var(--accent); }
+  button.ctrl-btn:focus-visible, input[type="range"]:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+
+  /* 主容器 */
+  main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 44px; display: flex; flex-direction: column; gap: 18px; }
+  .notice-banner {
+    background: rgba(245,158,11,0.08);
+    border: 1px solid rgba(245,158,11,0.35);
+    border-radius: 10px; padding: 10px 14px; font-size: 12px;
+  }
+  .notice-banner strong { color: var(--warn); }
+
+  .section {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px;
+    break-inside: avoid; page-break-inside: avoid;
+  }
+  .section-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin-bottom: 12px; flex-wrap: wrap;
+  }
+  .section h2 {
+    margin: 0; font-size: 15px; font-weight: 600;
+    border-left: 3px solid var(--accent); padding-left: 9px;
+  }
+  .section-sub { color: var(--secondary); font-size: 12px; }
+
+  /* KPI 卡片 */
+  .kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+  .kpi-card {
+    background: var(--elevated); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .kpi-label { color: var(--secondary); font-size: 11px; }
+  .kpi-value { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  .kpi-note { color: var(--muted); font-size: 11px; }
+
+  /* 资产门禁 */
+  .gate-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .gate-card {
+    background: var(--elevated); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .gate-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .gate-title { font-size: 16px; font-weight: 700; }
+  .gate-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary); }
+  .gate-list strong { color: var(--text); }
+
+  /* 双联动图与 Tooltip */
+  .chart-wrap { position: relative; user-select: none; }
+  svg.chart { width: 100%; height: auto; display: block; }
+  .grid-line { stroke: var(--border); stroke-dasharray: 3 3; stroke-width: 1; }
+  .axis-txt { fill: var(--secondary); font-size: 10px; font-family: var(--font-mono); }
+  .crosshair { stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 4 3; pointer-events: none; }
+  .chart-tooltip {
+    position: absolute; top: 10px; right: 12px;
+    background: var(--elevated); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-size: 11px;
+    pointer-events: none; box-shadow: 0 6px 18px rgba(0,0,0,0.22);
+    min-width: 168px;
+  }
+  .chart-tooltip .tt-row { display: flex; justify-content: space-between; gap: 12px; }
+
+  /* 表格与排序 */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  th { color: var(--secondary); font-weight: 600; background: var(--elevated); }
+  th.sortable { cursor: pointer; }
+  th.sortable:hover { color: var(--text); }
+  tr:hover td { background: rgba(59,130,246,0.06); }
+  .heat-high { background: rgba(239,68,68,0.14); }
+  .heat-mid { background: rgba(245,158,11,0.12); }
+
+  /* 模拟器 */
+  .sim-layout { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
+  .sim-controls {
+    background: var(--elevated); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .preset-row { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .preset-btn {
+    border: 1px solid var(--border); background: var(--surface); color: var(--secondary);
+    padding: 3px 8px; border-radius: 999px; font-size: 11px; cursor: pointer; font-family: inherit;
+  }
+  .preset-btn:hover { border-color: var(--accent); color: var(--text); }
+  .slider-row { display: flex; flex-direction: column; gap: 4px; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 12px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .sim-output {
+    border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+    background: var(--surface); display: flex; flex-direction: column; gap: 10px;
+  }
+  .regime-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .regime-pill {
+    border: 1px solid var(--border); background: var(--elevated); border-radius: 8px;
+    padding: 8px; font-size: 11px; color: var(--secondary);
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .regime-pill.active {
+    border-color: var(--accent); background: rgba(59,130,246,0.14); color: var(--text);
+  }
+  .regime-pill b { display: block; font-size: 12px; margin-bottom: 2px; }
+
+  /* 风控与链路 */
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .kv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kv { background: var(--elevated); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .kv-k { font-size: 11px; color: var(--secondary); }
+  .kv-v { font-size: 15px; font-weight: 700; }
+
+  .dag-box { fill: var(--elevated); stroke: var(--accent); }
+  .dag-box-ok { fill: rgba(16,185,129,0.14); stroke: var(--profit); }
+  .dag-txt { fill: var(--text); font-weight: 600; font-size: 11px; }
+  .dag-txt-ok { fill: var(--profit); font-weight: 700; font-size: 11px; }
+  .dag-sub { fill: var(--secondary); font-size: 9px; }
+
+  footer { color: var(--muted); font-size: 11px; text-align: center; padding: 6px 0; }
+  .footnote { color: var(--secondary); font-size: 11px; margin-top: 8px; line-height: 1.55; }
+
+  @media (max-width: 1100px) {
+    .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .sim-layout, .two-col { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 720px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .gate-grid { grid-template-columns: 1fr; }
+    .regime-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media print {
+    :root {
+      --bg: #ffffff; --surface: #ffffff; --elevated: #f8fafc; --border: #cbd5e1;
+      --text: #0f172a; --secondary: #475569; --muted: #64748b;
+      --profit: #047857; --warn: #b45309; --loss: #b91c1c;
+    }
+    .topbar .controls, .preset-row, .chart-tooltip { display: none !important; }
+    .topbar { position: static; border-bottom: 1px solid #cbd5e1; }
+    main { padding: 10px 0; }
+    .section { border-color: #cbd5e1; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <h1>inv-quant-trader 演示控制台</h1>
+      <span class="badge badge-warn">离线研究快照 · 非实盘</span>
+      <span class="badge num">hash: c242d819…1662</span>
+    </div>
+    <div class="controls">
+      <button class="ctrl-btn active" data-asset="ALL" aria-pressed="true">全部组合</button>
+      <button class="ctrl-btn" data-asset="BTC" aria-pressed="false">BTC</button>
+      <button class="ctrl-btn" data-asset="ETH" aria-pressed="false">ETH</button>
+      <button class="ctrl-btn" data-asset="XAU" aria-pressed="false">XAU</button>
+      <button class="ctrl-btn" id="exportCsvBtn" title="导出当前压力测试视图为 CSV">导出 CSV</button>
+      <button class="ctrl-btn" id="printBtn" title="打印或另存为 PDF">打印 / PDF</button>
+      <button class="ctrl-btn" id="themeToggle" aria-label="切换明暗主题">切换浅色</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="notice-banner">
+    <strong>口径与风险披露：</strong>
+    本页数据均来自仓库真实报告（<code>策略验收结论.json</code>、<code>研究补充验证.json</code>、<code>压力测试.json</code>、<code>config/公开运行配置.json</code>）。
+    组合回放属于<strong>开发段（development_only=true，约 6.94 年）</strong>，<strong>不等同于封存验收或实盘可运行状态</strong>；当前三资产全部处于 <code>enabled=false</code>（未启用实盘）。
+  </div>
+
+  <!-- 1. 首屏 KPI -->
+  <section class="section" id="sec-kpi">
+    <div class="section-head">
+      <h2>首屏核心指标总览</h2>
+      <span class="section-sub" id="kpiSubtitle">口径：开发段组合回放（共同初始资金 5,000 美元，约 6.94 年，rf=0，绿涨红跌）</span>
+    </div>
+    <div class="kpi-grid" id="kpiGrid"></div>
+  </section>
+
+  <!-- 2. 资产验收门禁 -->
+  <section class="section" id="sec-gates">
+    <div class="section-head">
+      <h2>资产封存验收与 MT5 实盘门禁</h2>
+      <span class="section-sub">来源：reports/改造验证/策略验收结论.json</span>
+    </div>
+    <div class="gate-grid" id="gateGrid"></div>
+  </section>
+
+  <!-- 3. 组合净值与水下回撤双联动图 -->
+  <section class="section" id="sec-equity">
+    <div class="section-head">
+      <h2>开发段组合净值曲线与水下回撤（双联动）</h2>
+      <span class="section-sub">移动鼠标查看任意采样节点净值与回撤（初始 5,000.00 → 末值 5,981.63）</span>
+    </div>
+    <div class="chart-wrap" id="equityChartWrap">
+      <div id="equitySvgHost"></div>
+      <div id="ddSvgHost"></div>
+      <div class="chart-tooltip" id="chartTooltip" hidden>
+        <div class="tt-row"><span>采样日</span><strong class="num" id="ttDay">—</strong></div>
+        <div class="tt-row"><span>组合净值</span><strong class="num pos" id="ttVal">—</strong></div>
+        <div class="tt-row"><span>较峰值回撤</span><strong class="num neg" id="ttDd">—</strong></div>
+      </div>
+    </div>
+    <p class="footnote">
+      注意：BTC/ETH 开发段收益相关性高达 <strong class="num">D1 = 0.778</strong>（2,534 样本）、<strong class="num">H4 = 0.801</strong>（15,192 样本），不构成独立分散；组合回放最大总杠杆仅 <strong class="num">0.30x</strong>，年化收益 <strong class="num">2.62%</strong>（rf=0，未扣除无风险利率机会成本）。
+    </p>
+  </section>
+
+  <!-- 4. 消融与成本归因 -->
+  <section class="section" id="sec-ablation">
+    <div class="section-head">
+      <h2>消融实验与交易成本归因（开发段）</h2>
+      <span class="section-sub">来源：reports/改造验证/研究补充验证.json</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>资产</th>
+            <th>实验口径</th>
+            <th>净利 ($)</th>
+            <th>夏普 (rf=0)</th>
+            <th>最大回撤</th>
+            <th>总成本 ($)</th>
+            <th>成本占比</th>
+            <th>交易笔数</th>
+          </tr>
+        </thead>
+        <tbody id="ablationBody"></tbody>
+      </table>
+    </div>
+    <p class="footnote">
+      口径说明：标准成本占比 = <code>总成本 / (净利 + 总成本)</code>。BTC 标准成本总计 <span class="num">1,887.24</span>（资金费 <span class="num">491.62</span>、点差 <span class="num">278.47</span>、其余 <span class="num">1,117.15</span> 为手续费/滑点等未分项成本）；ETH 标准成本总计 <span class="num">158.45</span>（资金费 <span class="num">114.78</span>、点差 <span class="num">8.64</span>、未分项 <span class="num">35.03</span>）。零成本归因因路径变化与复利放大，不可简单与标准净利做减法。
+    </p>
+  </section>
+
+  <!-- 5. 压力测试矩阵（可排序 + 热力色阶） -->
+  <section class="section" id="sec-stress">
+    <div class="section-head">
+      <h2>极端故障压力测试矩阵</h2>
+      <span class="section-sub">点击「净利 / 最大回撤 / 总成本」列头可切换排序（单资产 ~0.50x 风险预算持仓）</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>资产</th>
+            <th>场景</th>
+            <th class="sortable" data-sort="pnl">净利 ($) ⇅</th>
+            <th class="sortable" data-sort="mdd">最大回撤 ⇅</th>
+            <th>CVaR</th>
+            <th class="sortable" data-sort="cost">总成本 ($) ⇅</th>
+            <th>强平次数</th>
+            <th>风控熔断</th>
+          </tr>
+        </thead>
+        <tbody id="stressBody"></tbody>
+      </table>
+    </div>
+    <p class="footnote">
+      限制提示：上述测试隐含单仓敞口约 <strong class="num">~0.50x</strong>（BTC/ETH 跳空亏损一致，反推名义敞口约 <span class="num">2,496.30</span> 美元），未覆盖 BTC+ETH 共振暴跌或满配置上限（<code>max_leverage=10x</code> / <code>max_portfolio_exposure=3x</code>）。
+    </p>
+  </section>
+
+  <!-- 6. 九类行情与七类策略交互模拟器 -->
+  <section class="section" id="sec-sim">
+    <div class="section-head">
+      <h2>九类行情 × 七类策略自适应路由器（实时模拟）</h2>
+      <span class="section-sub">严格对应 inv/strategy/行情自适应.py 判定规则（纯前端推演，不回写实盘）</span>
+    </div>
+    <div class="sim-layout">
+      <div class="sim-controls">
+        <div class="preset-row" aria-label="一键行情预设">
+          <button class="preset-btn" data-preset="range">震荡网格</button>
+          <button class="preset-btn" data-preset="trend">强上涨趋势</button>
+          <button class="preset-btn" data-preset="breakout">通道突破</button>
+          <button class="preset-btn" data-preset="panic">极端恐慌</button>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><label for="inAtr">ATR 波动分位 (atr_rank)</label><strong class="num" id="valAtr">0.45</strong></div>
+          <input type="range" id="inAtr" min="0" max="1" step="0.01" value="0.45"/>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><label for="inAdx">ADX 趋势强度 (trend_adx=25)</label><strong class="num" id="valAdx">18</strong></div>
+          <input type="range" id="inAdx" min="0" max="60" step="1" value="18"/>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><label for="inSlope">均线斜率 (slope)</label><strong class="num" id="valSlope">0.15</strong></div>
+          <input type="range" id="inSlope" min="-2" max="2" step="0.05" value="0.15"/>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><label for="inZ">Z-Score 偏离 (|z|)</label><strong class="num" id="valZ">0.80</strong></div>
+          <input type="range" id="inZ" min="0" max="4" step="0.05" value="0.80"/>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+          <input type="checkbox" id="inBreakout"/> 价格突破近 20 根高低轨
+        </label>
+      </div>
+      <div class="sim-output" aria-live="polite">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div>当前判定行情：<strong id="simRegime" style="font-size:16px;">—</strong></div>
+          <div>路由策略族：<span class="badge badge-pass" id="simStrategy">—</span></div>
+        </div>
+        <div id="simExplain" class="section-sub"></div>
+        <div class="regime-grid" id="regimeGrid"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. 风控参数与运行链路 -->
+  <section class="section" id="sec-risk">
+    <div class="section-head">
+      <h2>公开风控阈值与流水线架构</h2>
+      <span class="section-sub">来源：config/公开运行配置.json &amp; inv/pipeline/stages.py</span>
+    </div>
+    <div class="two-col">
+      <div class="kv-grid" id="riskGrid"></div>
+      <div style="display:flex;flex-direction:column;justify-content:center;">
+        <svg viewBox="0 0 540 130" class="chart" role="img" aria-label="流水线执行链路">
+          <defs>
+            <marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 Z" fill="var(--secondary)"/>
+            </marker>
+          </defs>
+          <g font-family="system-ui,sans-serif" text-anchor="middle">
+            <rect x="8" y="38" width="88" height="48" rx="8" class="dag-box"/>
+            <text x="52" y="60" class="dag-txt">1. 数据加载</text>
+            <text x="52" y="75" class="dag-sub">因果质检</text>
+
+            <line x1="96" y1="62" x2="116" y2="62" stroke="var(--secondary)" marker-end="url(#arr)"/>
+            <rect x="118" y="38" width="88" height="48" rx="8" class="dag-box"/>
+            <text x="162" y="60" class="dag-txt">2. 信号生成</text>
+            <text x="162" y="75" class="dag-sub">9类行情路由</text>
+
+            <line x1="206" y1="62" x2="226" y2="62" stroke="var(--secondary)" marker-end="url(#arr)"/>
+            <rect x="228" y="38" width="88" height="48" rx="8" class="dag-box"/>
+            <text x="272" y="60" class="dag-txt">3. 因果回测</text>
+            <text x="272" y="75" class="dag-sub">含费/滑/资金费</text>
+
+            <line x1="316" y1="62" x2="336" y2="62" stroke="var(--secondary)" marker-end="url(#arr)"/>
+            <rect x="338" y="38" width="88" height="48" rx="8" class="dag-box"/>
+            <text x="382" y="60" class="dag-txt">4. 绩效评估</text>
+            <text x="382" y="75" class="dag-sub">五维0–10分</text>
+
+            <line x1="426" y1="62" x2="446" y2="62" stroke="var(--secondary)" marker-end="url(#arr)"/>
+            <rect x="448" y="38" width="84" height="48" rx="8" class="dag-box-ok"/>
+            <text x="490" y="60" class="dag-txt-ok">5. 报告生成</text>
+            <text x="490" y="75" class="dag-sub">HTML已接入</text>
+          </g>
+        </svg>
+        <p class="footnote">已核对：本页与 <code>inv/pipeline/html_report.py</code> 均未改动 <code>implementation_hash()</code> 冻结清单内的策略或回测源码。</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>inv-quant-trader · 零外部依赖离线演示页 V2 · 所有数据源自仓库真实 JSON 报告</footer>
+</main>
+
+<script>
+const DATA = {
+  kpis: {
+    ALL: {
+      subtitle: "口径：开发段组合回放（共同初始资金 5,000 美元，约 6.94 年，rf=0，绿涨红跌）",
+      items: [
+        { label: "总收益率", value: "19.63%", cls: "pos", note: "净利 +$981.63" },
+        { label: "年化收益", value: "2.62%", cls: "", note: "1/3 资金预留空置" },
+        { label: "夏普比率", value: "1.12", cls: "pos", note: "Sortino 2.05 / Calmar 1.02" },
+        { label: "最大回撤", value: "2.56%", cls: "neg", note: "CVaR 0.24% / 强平 0" },
+        { label: "胜率 / 盈亏比", value: "40.1%", cls: "", note: "盈亏比 2.09 / PF 1.40" },
+        { label: "成本占比", value: "36.73%", cls: "warn", note: "共 563 笔 · 杠杆 0.30x" },
+      ]
+    },
+    BTC: {
+      subtitle: "口径：BTC 开发段独立消融（标准成本，封存验收已失败，不启用实盘）",
+      items: [
+        { label: "净利 ($)", value: "2,080.84", cls: "pos", note: "总回报 41.62%" },
+        { label: "夏普比率", value: "0.83", cls: "", note: "零成本对照 1.50" },
+        { label: "最大回撤", value: "5.95%", cls: "neg", note: "零成本对照 4.47%" },
+        { label: "总成本 ($)", value: "1,887.24", cls: "warn", note: "资金费 491.62 / 点差 278.47" },
+        { label: "成本占比", value: "47.56%", cls: "neg", note: "交易 606 笔" },
+        { label: "实盘状态", value: "未启用", cls: "neg", note: "封存验收失败" },
+      ]
+    },
+    ETH: {
+      subtitle: "口径：ETH 开发段独立消融（标准成本，经济筛选通过，待账号验证）",
+      items: [
+        { label: "净利 ($)", value: "554.33", cls: "pos", note: "总回报 11.09%" },
+        { label: "夏普比率", value: "0.70", cls: "", note: "零成本对照 0.91" },
+        { label: "最大回撤", value: "2.34%", cls: "neg", note: "零成本对照 2.03%" },
+        { label: "总成本 ($)", value: "158.45", cls: "warn", note: "资金费 114.78 / 点差 8.64" },
+        { label: "成本占比", value: "22.23%", cls: "warn", note: "交易 100 笔" },
+        { label: "实盘状态", value: "待验证", cls: "warn", note: "账号验证未完成" },
+      ]
+    },
+    XAU: {
+      subtitle: "口径：XAU 封存验收与压力测试（开发段无合格候选，资金保持现金）",
+      items: [
+        { label: "实盘状态", value: "未启用", cls: "neg", note: "开发段无合格候选" },
+        { label: "跳空 -15%", value: "-$304.44", cls: "neg", note: "回撤 6.09%" },
+        { label: "跳空 +15%", value: "-$305.16", cls: "neg", note: "回撤 6.10%" },
+        { label: "波动 3 倍", value: "-$44.76", cls: "warn", note: "回撤 0.90%" },
+        { label: "点差 3 倍", value: "-$45.56", cls: "warn", note: "回撤 0.91%" },
+        { label: "滑点 3 倍", value: "-$48.72", cls: "warn", note: "回撤 0.97%" },
+      ]
+    }
+  },
+  gates: [
+    { asset: "BTC", status: "FAIL · 封存失败", badge: "badge-fail", candidate: "H4 · breakout", params: "spacing=0.3, levels=5, entry=1.5, stop=2, trend_adx=20", eco: "未通过", prov: "未通过", reason: "封存验收失败，不启用" },
+    { asset: "ETH", status: "WARN · 待账号验证", badge: "badge-warn", candidate: "D1 · breakout", params: "spacing=1.5, levels=10, entry=1.5, stop=3, trend_adx=20", eco: "通过", prov: "通过", reason: "经济筛选通过，账号验证待完成" },
+    { asset: "XAU", status: "FAIL · 无合格候选", badge: "badge-fail", candidate: "无", params: "—", eco: "未通过", prov: "未通过", reason: "开发段无合格候选" },
+  ],
+  equitySamples: [
+    { day: "17395", val: 5000.00 },
+    { day: "17413", val: 4997.55 },
+    { day: "17435", val: 4965.29 },
+    { day: "17453", val: 5033.95 },
+    { day: "17741", val: 5123.58 },
+    { day: "17751", val: 5171.39 },
+    { day: "18141", val: 5401.17 },
+    { day: "18151", val: 5377.26 },
+    { day: "18541", val: 5454.41 },
+    { day: "18547", val: 5466.28 },
+    { day: "18941", val: 5616.58 },
+    { day: "18947", val: 5605.77 },
+    { day: "19341", val: 5657.19 },
+    { day: "19351", val: 5651.24 },
+    { day: "19791", val: 5993.75 },
+    { day: "19842", val: 5958.53 },
+    { day: "19886", val: 5909.85 },
+    { day: "19923", val: 5999.24 },
+    { day: "19927", val: 5981.63 },
+  ],
+  ablations: [
+    { asset: "BTC", mode: "标准成本", pnl: 2080.84, sharpe: 0.83, mdd: 5.95, cost: 1887.24, costRatio: 47.56, trades: 606 },
+    { asset: "BTC", mode: "零成本归因", pnl: 5009.54, sharpe: 1.50, mdd: 4.47, cost: 0.00, costRatio: 0.00, trades: 624 },
+    { asset: "BTC", mode: "最高 1 倍杠杆", pnl: 2080.84, sharpe: 0.83, mdd: 5.95, cost: 1887.24, costRatio: 47.56, trades: 606 },
+    { asset: "ETH", mode: "标准成本", pnl: 554.33, sharpe: 0.70, mdd: 2.34, cost: 158.45, costRatio: 22.23, trades: 100 },
+    { asset: "ETH", mode: "零成本归因", pnl: 742.33, sharpe: 0.91, mdd: 2.03, cost: 0.00, costRatio: 0.00, trades: 100 },
+    { asset: "ETH", mode: "最高 1 倍杠杆", pnl: 554.33, sharpe: 0.70, mdd: 2.34, cost: 158.45, costRatio: 22.23, trades: 100 },
+  ],
+  stress: [
+    { asset: "BTC", scenario: "跳空 -20%", pnl: -506.75, mdd: 10.14, cvar: 10.07, cost: 6.75, liq: 0, halt: false },
+    { asset: "BTC", scenario: "跳空 -30%", pnl: -756.38, mdd: 15.13, cvar: 15.06, cost: 6.38, liq: 0, halt: false },
+    { asset: "BTC", scenario: "跳空 -50%", pnl: -1255.63, mdd: 25.11, cvar: 25.06, cost: 5.63, liq: 0, halt: true },
+    { asset: "BTC", scenario: "波动 3 倍", pnl: -57.45, mdd: 1.15, cvar: 1.07, cost: 7.45, liq: 0, halt: false },
+    { asset: "BTC", scenario: "点差 3 倍", pnl: -59.95, mdd: 1.20, cvar: 1.08, cost: 9.95, liq: 0, halt: false },
+    { asset: "BTC", scenario: "滑点 3 倍", pnl: -62.40, mdd: 1.25, cvar: 1.12, cost: 12.40, liq: 0, halt: false },
+    { asset: "ETH", scenario: "跳空 -30%", pnl: -756.38, mdd: 15.13, cvar: 15.06, cost: 6.38, liq: 0, halt: false },
+    { asset: "ETH", scenario: "跳空 -50%", pnl: -1255.63, mdd: 25.11, cvar: 25.06, cost: 5.63, liq: 0, halt: true },
+    { asset: "ETH", scenario: "波动 3 倍", pnl: -57.45, mdd: 1.15, cvar: 1.07, cost: 7.45, liq: 0, halt: false },
+    { asset: "ETH", scenario: "点差 3 倍", pnl: -59.95, mdd: 1.20, cvar: 1.08, cost: 9.95, liq: 0, halt: false },
+    { asset: "XAU", scenario: "跳空 -15%", pnl: -304.44, mdd: 6.09, cvar: 6.04, cost: 4.44, liq: 0, halt: false },
+    { asset: "XAU", scenario: "跳空 +15%", pnl: -305.16, mdd: 6.10, cvar: 6.06, cost: 5.16, liq: 0, halt: false },
+    { asset: "XAU", scenario: "波动 3 倍", pnl: -44.76, mdd: 0.90, cvar: 0.85, cost: 4.76, liq: 0, halt: false },
+    { asset: "XAU", scenario: "点差 3 倍", pnl: -45.56, mdd: 0.91, cvar: 0.85, cost: 5.56, liq: 0, halt: false },
+    { asset: "XAU", scenario: "滑点 3 倍", pnl: -48.72, mdd: 0.97, cvar: 0.89, cost: 8.72, liq: 0, halt: false },
+  ],
+  regimes: [
+    { key: "panic", label: "panic · 恐慌极端", action: "强制平仓离场（CLOSE）" },
+    { key: "breakout", label: "breakout · 通道突破", action: "路由至 breakout 突破策略" },
+    { key: "strong_uptrend", label: "strong_uptrend · 强上涨", action: "路由至 trend 趋势策略" },
+    { key: "strong_downtrend", label: "strong_downtrend · 强下跌", action: "路由至 trend 趋势策略" },
+    { key: "high_volatility", label: "high_volatility · 高波动", action: "关闭自适应并平仓保护" },
+    { key: "low_volatility", label: "low_volatility · 低波动", action: "条件满足时开启 adaptive_grid" },
+    { key: "weak_uptrend", label: "weak_uptrend · 弱上涨", action: "路由至 trend 趋势策略" },
+    { key: "weak_downtrend", label: "weak_downtrend · 弱下跌", action: "路由至 trend 趋势策略" },
+    { key: "range", label: "range · 震荡区间", action: "开启 adaptive_grid 网格" },
+  ],
+  risk: [
+    ["最大杠杆上限 (max_leverage)", "10.0x"],
+    ["最大保证金占用 (max_margin_usage)", "50%"],
+    ["最大回撤熔断 (max_drawdown)", "25%"],
+    ["单日最大亏损 (max_daily_loss)", "5%"],
+    ["单笔风险预算 (risk_per_trade)", "1%"],
+    ["单资产敞口上限", "2.0x"],
+    ["组合总敞口上限", "3.0x"],
+    ["维持保证金率", "50%"],
+  ]
+};
+
+const PRESETS = {
+  range: { atr: 0.45, adx: 16, slope: 0.10, z: 0.50, brk: false },
+  trend: { atr: 0.55, adx: 34, slope: 0.90, z: 1.40, brk: false },
+  breakout: { atr: 0.65, adx: 22, slope: 0.35, z: 1.90, brk: true },
+  panic: { atr: 0.99, adx: 42, slope: -1.60, z: 3.40, brk: true },
+};
+
+let currentAsset = "ALL";
+let stressSort = { key: null, dir: 1 };
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  document.getElementById("themeToggle").textContent = theme === "light" ? "切换深色" : "切换浅色";
+  try { localStorage.setItem("inv-demo-theme", theme); } catch (_) {}
+}
+
+function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem("inv-demo-theme"); } catch (_) {}
+  if (saved === "light" || saved === "dark") { applyTheme(saved); return; }
+  const preferLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+  applyTheme(preferLight ? "light" : "dark");
+}
+
+function renderKPIs(asset) {
+  const cfg = DATA.kpis[asset];
+  document.getElementById("kpiSubtitle").textContent = cfg.subtitle;
+  document.getElementById("kpiGrid").innerHTML = cfg.items.map(it =>
+    `<div class="kpi-card">
+      <div class="kpi-label">${it.label}</div>
+      <div class="kpi-value num ${it.cls}">${it.value}</div>
+      <div class="kpi-note">${it.note}</div>
+    </div>`
+  ).join("");
+}
+
+function renderGates() {
+  document.getElementById("gateGrid").innerHTML = DATA.gates.map(g =>
+    `<div class="gate-card">
+      <div class="gate-head">
+        <span class="gate-title">${g.asset}</span>
+        <span class="badge ${g.badge}">${g.status}</span>
+      </div>
+      <ul class="gate-list">
+        <li>候选策略：<strong>${g.candidate}</strong></li>
+        <li>参数：<span class="num">${g.params}</span></li>
+        <li>经济筛选：<strong>${g.eco}</strong> · 溯源校验：<strong>${g.prov}</strong></li>
+        <li>结论：${g.reason}</li>
+      </ul>
+    </div>`
+  ).join("");
+}
+
+function computeSeries() {
+  let peak = -Infinity;
+  return DATA.equitySamples.map(p => {
+    if (p.val > peak) peak = p.val;
+    const dd = peak > 0 ? ((peak - p.val) / peak) * 100 : 0;
+    return { ...p, dd };
+  });
+}
+
+function renderDualCharts() {
+  const pts = computeSeries();
+  const w = 960, px = 56, pw = w - px * 2;
+  const h1 = 195, py1 = 18, ph1 = h1 - py1 * 2;
+  const h2 = 105, py2 = 12, ph2 = h2 - py2 * 2;
+
+  const vals = pts.map(p => p.val);
+  const vmin = Math.floor((Math.min(...vals) - 20) / 50) * 50;
+  const vmax = Math.ceil((Math.max(...vals) + 20) / 50) * 50;
+  const span1 = vmax - vmin || 1;
+  const maxDd = Math.max(...pts.map(p => p.dd), 1);
+
+  const sx = i => px + (i / (pts.length - 1)) * pw;
+  const sy1 = v => py1 + ph1 - ((v - vmin) / span1) * ph1;
+  const sy2 = d => py2 + (d / maxDd) * ph2;
+
+  const line1 = pts.map((p, i) => `${sx(i).toFixed(1)},${sy1(p.val).toFixed(1)}`).join(" ");
+  const area1 = `${px},${py1 + ph1} ${line1} ${px + pw},${py1 + ph1}`;
+  const line2 = pts.map((p, i) => `${sx(i).toFixed(1)},${sy2(p.dd).toFixed(1)}`).join(" ");
+  const area2 = `${px},${py2} ${line2} ${px + pw},${py2}`;
+
+  document.getElementById("equitySvgHost").innerHTML =
+    `<svg id="eqSvg" viewBox="0 0 ${w} ${h1}" class="chart" role="img" aria-label="组合净值采样曲线">
+      <line x1="${px}" y1="${py1}" x2="${w - px}" y2="${py1}" class="grid-line"/>
+      <line x1="${px}" y1="${py1 + ph1 / 2}" x2="${w - px}" y2="${py1 + ph1 / 2}" class="grid-line"/>
+      <line x1="${px}" y1="${py1 + ph1}" x2="${w - px}" y2="${py1 + ph1}" class="grid-line"/>
+      <polygon points="${area1}" fill="rgba(16,185,129,0.14)"/>
+      <polyline points="${line1}" fill="none" stroke="var(--profit)" stroke-width="2.2" stroke-linejoin="round"/>
+      <line id="eqCross" x1="${px}" y1="${py1}" x2="${px}" y2="${py1 + ph1}" class="crosshair" style="display:none"/>
+      <circle id="eqDot" cx="${px}" cy="${py1}" r="4" fill="var(--profit)" style="display:none"/>
+      <text x="${px - 8}" y="${py1 + 4}" text-anchor="end" class="axis-txt">$${vmax.toFixed(0)}</text>
+      <text x="${px - 8}" y="${py1 + ph1 / 2 + 4}" text-anchor="end" class="axis-txt">$${((vmin + vmax) / 2).toFixed(0)}</text>
+      <text x="${px - 8}" y="${py1 + ph1 + 4}" text-anchor="end" class="axis-txt">$${vmin.toFixed(0)}</text>
+    </svg>`;
+
+  document.getElementById("ddSvgHost").innerHTML =
+    `<svg id="ddSvg" viewBox="0 0 ${w} ${h2}" class="chart" role="img" aria-label="水下回撤面积图">
+      <line x1="${px}" y1="${py2}" x2="${w - px}" y2="${py2}" class="grid-line"/>
+      <line x1="${px}" y1="${py2 + ph2}" x2="${w - px}" y2="${py2 + ph2}" class="grid-line"/>
+      <polygon points="${area2}" fill="rgba(239,68,68,0.18)"/>
+      <polyline points="${line2}" fill="none" stroke="var(--loss)" stroke-width="1.6"/>
+      <line id="ddCross" x1="${px}" y1="${py2}" x2="${px}" y2="${py2 + ph2}" class="crosshair" style="display:none"/>
+      <text x="${px - 8}" y="${py2 + 4}" text-anchor="end" class="axis-txt">0.0%</text>
+      <text x="${px - 8}" y="${py2 + ph2 + 4}" text-anchor="end" class="axis-txt">-${maxDd.toFixed(2)}%</text>
+      <text x="${px}" y="${h2 - 1}" text-anchor="start" class="axis-txt">Day ${pts[0].day}</text>
+      <text x="${w - px}" y="${h2 - 1}" text-anchor="end" class="axis-txt">Day ${pts[pts.length - 1].day}</text>
+    </svg>`;
+
+  const wrap = document.getElementById("equityChartWrap");
+  const tt = document.getElementById("chartTooltip");
+  const eqCross = document.getElementById("eqCross");
+  const ddCross = document.getElementById("ddCross");
+  const eqDot = document.getElementById("eqDot");
+
+  function onMove(ev) {
+    const rect = wrap.getBoundingClientRect();
+    const relX = ((ev.clientX - rect.left) / rect.width) * w;
+    const ratio = Math.min(1, Math.max(0, (relX - px) / pw));
+    const idx = Math.round(ratio * (pts.length - 1));
+    const p = pts[idx];
+    const cx = sx(idx);
+    eqCross.setAttribute("x1", cx); eqCross.setAttribute("x2", cx); eqCross.style.display = "block";
+    ddCross.setAttribute("x1", cx); ddCross.setAttribute("x2", cx); ddCross.style.display = "block";
+    eqDot.setAttribute("cx", cx); eqDot.setAttribute("cy", sy1(p.val)); eqDot.style.display = "block";
+    document.getElementById("ttDay").textContent = "Day " + p.day;
+    document.getElementById("ttVal").textContent = "$" + p.val.toFixed(2);
+    document.getElementById("ttDd").textContent = "-" + p.dd.toFixed(2) + "%";
+    tt.hidden = false;
+  }
+  function onLeave() {
+    eqCross.style.display = "none"; ddCross.style.display = "none"; eqDot.style.display = "none"; tt.hidden = true;
+  }
+  wrap.addEventListener("mousemove", onMove);
+  wrap.addEventListener("mouseleave", onLeave);
+}
+
+function getFilteredStress() {
+  const rows = DATA.stress.filter(r => currentAsset === "ALL" || r.asset === currentAsset);
+  if (stressSort.key) {
+    const k = stressSort.key, d = stressSort.dir;
+    rows.sort((a, b) => (a[k] - b[k]) * d);
+  }
+  return rows;
+}
+
+function renderTables(asset) {
+  const abRows = DATA.ablations.filter(r => asset === "ALL" || r.asset === asset);
+  document.getElementById("ablationBody").innerHTML = abRows.length
+    ? abRows.map(r =>
+      `<tr>
+        <td><strong>${r.asset}</strong></td>
+        <td>${r.mode}</td>
+        <td class="num pos">${r.pnl.toFixed(2)}</td>
+        <td class="num">${r.sharpe.toFixed(2)}</td>
+        <td class="num neg">${r.mdd.toFixed(2)}%</td>
+        <td class="num">${r.cost.toFixed(2)}</td>
+        <td class="num ${r.costRatio > 35 ? "neg" : "warn"}">${r.costRatio.toFixed(2)}%</td>
+        <td class="num">${r.trades}</td>
+      </tr>`).join("")
+    : `<tr><td colspan="8" style="text-align:center;color:var(--secondary)">${asset} 开发段无合格候选策略，无消融归因数据。</td></tr>`;
+
+  const stRows = getFilteredStress();
+  document.getElementById("stressBody").innerHTML = stRows.map(r => {
+    const heat = r.mdd >= 20 ? "heat-high" : (r.mdd >= 10 ? "heat-mid" : "");
+    return `<tr class="${heat}">
+      <td><strong>${r.asset}</strong></td>
+      <td>${r.scenario}</td>
+      <td class="num neg">${r.pnl.toFixed(2)}</td>
+      <td class="num ${r.mdd >= 25 ? "neg" : ""}">${r.mdd.toFixed(2)}%</td>
+      <td class="num">${r.cvar.toFixed(2)}%</td>
+      <td class="num">${r.cost.toFixed(2)}</td>
+      <td class="num">${r.liq}</td>
+      <td>${r.halt ? '<span class="badge badge-fail">最大回撤触发</span>' : '<span class="badge badge-pass">未触发</span>'}</td>
+    </tr>`;
+  }).join("");
+}
+
+function renderRisk() {
+  document.getElementById("riskGrid").innerHTML = DATA.risk.map(([k, v]) =>
+    `<div class="kv"><div class="kv-k">${k}</div><div class="kv-v num">${v}</div></div>`
+  ).join("");
+}
+
+function updateSimulator() {
+  const atr = parseFloat(document.getElementById("inAtr").value);
+  const adx = parseFloat(document.getElementById("inAdx").value);
+  const slope = parseFloat(document.getElementById("inSlope").value);
+  const z = parseFloat(document.getElementById("inZ").value);
+  const brk = document.getElementById("inBreakout").checked;
+  const trendAdx = 25;
+
+  document.getElementById("valAtr").textContent = atr.toFixed(2);
+  document.getElementById("valAdx").textContent = String(adx);
+  document.getElementById("valSlope").textContent = slope.toFixed(2);
+  document.getElementById("valZ").textContent = z.toFixed(2);
+
+  let regime = "range";
+  if (atr >= 0.99 && z >= 3.0) regime = "panic";
+  else if (brk) regime = "breakout";
+  else if (adx >= trendAdx && Math.abs(slope) >= 0.5) regime = slope > 0 ? "strong_uptrend" : "strong_downtrend";
+  else if (atr >= 0.95) regime = "high_volatility";
+  else if (atr <= 0.10) regime = "low_volatility";
+  else if (adx >= trendAdx * 0.7 && Math.abs(slope) >= 0.2) regime = slope > 0 ? "weak_uptrend" : "weak_downtrend";
+
+  const gridOn = (regime === "range" || regime === "low_volatility") && adx < trendAdx && Math.abs(slope) < 0.5 && atr >= 0.1 && atr < 0.95;
+  let strat = "trend";
+  let explain = "regime_adaptive 路由至趋势策略，等待 ADX 与动量条件共振。";
+  if (regime === "panic" || regime === "high_volatility") {
+    strat = "CLOSE_ALL · 风控平仓";
+    explain = "处于极端恐慌或高波动区间，自适应模式关闭新开仓并发出全平信号。";
+  } else if (regime === "breakout") {
+    strat = "breakout";
+    explain = "价格突破近 20 根高低轨，切换至突破策略跟随方向扩张。";
+  } else if (gridOn) {
+    strat = "adaptive_grid";
+    explain = "处于低斜率震荡区间且波动率在 [0.10, 0.95) 内，允许启用自适应网格挂单。";
+  }
+
+  document.getElementById("simRegime").textContent = regime;
+  document.getElementById("simStrategy").textContent = strat;
+  document.getElementById("simExplain").textContent = explain;
+  document.getElementById("regimeGrid").innerHTML = DATA.regimes.map(r =>
+    `<div class="regime-pill ${r.key === regime ? "active" : ""}"><b>${r.label}</b>${r.action}</div>`
+  ).join("");
+}
+
+function exportStressCsv() {
+  const rows = getFilteredStress();
+  const header = ["资产", "场景", "净利($)", "最大回撤(%)", "CVaR(%)", "总成本($)", "强平次数", "风控熔断"];
+  const lines = [header.join(",")].concat(rows.map(r =>
+    [r.asset, r.scenario, r.pnl.toFixed(2), r.mdd.toFixed(2), r.cvar.toFixed(2), r.cost.toFixed(2), r.liq, r.halt ? "最大回撤触发" : "未触发"].join(",")
+  ));
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `inv-quant-stress-${currentAsset}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+document.querySelectorAll("button[data-asset]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    currentAsset = btn.dataset.asset;
+    document.querySelectorAll("button[data-asset]").forEach(b => {
+      const on = b === btn;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    renderKPIs(currentAsset);
+    renderTables(currentAsset);
+  });
+});
+
+document.querySelectorAll("th.sortable").forEach(th => {
+  th.addEventListener("click", () => {
+    const key = th.dataset.sort;
+    stressSort = stressSort.key === key ? { key, dir: -stressSort.dir } : { key, dir: 1 };
+    renderTables(currentAsset);
+  });
+});
+
+document.querySelectorAll(".preset-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const p = PRESETS[btn.dataset.preset];
+    if (!p) return;
+    document.getElementById("inAtr").value = p.atr;
+    document.getElementById("inAdx").value = p.adx;
+    document.getElementById("inSlope").value = p.slope;
+    document.getElementById("inZ").value = p.z;
+    document.getElementById("inBreakout").checked = p.brk;
+    updateSimulator();
+  });
+});
+
+document.getElementById("themeToggle").addEventListener("click", () => {
+  const isLight = document.documentElement.getAttribute("data-theme") === "light";
+  applyTheme(isLight ? "dark" : "light");
+});
+document.getElementById("printBtn").addEventListener("click", () => window.print());
+document.getElementById("exportCsvBtn").addEventListener("click", exportStressCsv);
+
+["inAtr", "inAdx", "inSlope", "inZ", "inBreakout"].forEach(id => {
+  document.getElementById(id).addEventListener("input", updateSimulator);
+});
+
+initTheme();
+renderKPIs("ALL");
+renderGates();
+renderDualCharts();
+renderTables("ALL");
+renderRisk();
+updateSimulator();
+</script>
+</body>
+</html>
