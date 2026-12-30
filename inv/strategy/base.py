@@ -52,9 +52,13 @@ class BaseStrategy(ABC):
         # signals 在下一根 K 线 bar[i+1] 开盘时执行
     """
 
+    # 家族标识：实盘适配层按 family 做持仓隔离与网格账户校验；子类用类属性覆盖。
+    family: str = "strategy"
+
     def __init__(self, strategy_id: str, symbol: str) -> None:
         self.strategy_id = strategy_id
         self.symbol = symbol
+        self.family = getattr(type(self), "family", strategy_id)
         self.state = StrategyState()
         self._cache: dict[str, Any] = {}
 

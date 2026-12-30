@@ -26,12 +26,9 @@ from inv.domain.settings import StrategySettings
 
 
 class MomentumStrategy(BaseStrategy):
-    """时间序列动量策略。
+    """时间序列动量策略。"""
 
-    在回调/回测中的使用:
-        strategy = MomentumStrategy("momentum:XAUUSD", "XAUUSD")
-        signals = strategy.compute_signals(bars, current_index, settings)
-    """
+    family = "momentum"
 
     def __init__(self, strategy_id: str, symbol: str) -> None:
         super().__init__(strategy_id, symbol)

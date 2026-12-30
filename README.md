@@ -1,6 +1,6 @@
 # inv-quant-trader
 
-> 面向 **BTC / XAU（MetaTrader 5）** 的量化交易系统：七类行情自适应策略、严格因果回测、封存研究验收、Paper 纸面会话与 MT5 实盘执行。
+> 面向 **BTC / XAU（MetaTrader 5）** 的量化交易系统：v0.1 主干三策略（动量 / 海龟唐奇安 / 突破过渡对照）、严格因果回测、封存研究验收、Paper 纸面会话与 MT5 实盘执行。
 >
 > 运行品种以 `config/公开运行配置.json` 的 `symbols` 为唯一事实来源，当前仅 **BTC、XAU**。ETH 已移出实盘/默认运行路径，仅保留历史研究数据与封存记录。
 >
@@ -11,8 +11,11 @@
 
 ## 核心能力
 
-- **行情自适应策略**：`inv/strategy/行情自适应.py` 识别九类行情（`panic` / `breakout` / `strong_uptrend` / `strong_downtrend` / `high_volatility` / `low_volatility` / `weak_uptrend` / `weak_downtrend` / `range`），提供七类策略族：
-  `fixed_grid`、`adaptive_grid`、`trend`、`breakout`、`mean_reversion`、`trend_grid`、`regime_adaptive`。
+- **v0.1 主干策略**（`inv/strategy/factory.py` 统一构造，`TRADING_FAMILIES`）：
+  - `momentum`：动量突破 + ATR 止损止盈；
+  - `turtle`：唐奇安通道 20/10（可配 55/20）、反向通道离场 + ATR 吊灯移动止损、无固定止盈；
+  - `breakout`：唐奇安通道突破，`breakout_take_profit_mult` 默认 2.0（设 `None`/0 关闭固定止盈），暂留作 A/B 对照。
+  - 旧策略 `行情自适应`（七类策略族）、`mean_reversion`、`grid_planner` 已归档至 `archive/inv/strategy/`，不再参与主干入口与新研究；详见 `docs/v0.1策略归档清单.md`。
 - **严格因果回测**：`inv/backtest/` 按「当前闭合 K 线计算 → 下一根开盘执行」推进，含手续费、滑点、点差、资金费率、杠杆与回撤风控。
 - **封存研究流程**：`策略研究.py` 分 `development`（滚动窗口选参）与 `finalize`（封存段一次验收、禁止覆盖）两阶段。
 - **纸面 & 实盘执行**：`inv/交易会话.py` 支持可恢复的 Paper 检查点；`inv/实盘适配.py` 通过 MetaTrader5 执行，带执行状态库、幂等与对账。
@@ -23,7 +26,7 @@
 ```text
 inv-quant-trader/
 ├── inv/                       # 量化研究 / 回测 / 执行主包（import inv）
-│   ├── strategy/              # 策略族与行情自适应
+│   ├── strategy/              # v0.1 主干策略与工厂（momentum/turtle/breakout）
 │   ├── backtest/              # 回测引擎、指标、参数优化、Walk-Forward
 │   ├── domain/                # 领域模型与配置
 │   ├── pipeline/              # 阶段流水线
@@ -32,6 +35,7 @@ inv-quant-trader/
 │   ├── paths.py               # 路径解析（历史行情目录等）
 │   └── 交易会话.py / 实盘适配.py / 仓位风控.py / 组合验证.py / 历史行情.py 等
 ├── core/                      # 旧版网格实盘链路与研究基准（兼容保留）
+├── archive/                   # 只归档不删除：core/strategy、inv/strategy 旧策略、旧策略测试
 ├── config/公开运行配置.json    # 公开运行配置（品种映射、参数、风控）
 ├── scripts/                   # 辅助脚本（从仓库根目录执行，见 scripts/README.md）
 │   ├── backtest_xau_btc.py    # XAU/BTC 只读历史回测（需登录 MT5 终端）
@@ -75,7 +79,7 @@ python -m pip install -e ".[live,test]"
 python -m inv doctor
 
 # 1) 纸面运行（默认模式，无账户、不下单，可续跑检查点）
-python -m inv trade --mode paper --symbol BTC --timeframe D1 --family regime_adaptive
+python -m inv trade --mode paper --symbol BTC --timeframe D1 --family turtle
 python -m inv trade --mode paper --symbol XAU --timeframe H4 --family trend --checkpoint 纸面XAU.json
 
 # 2) 回测（按品种/周期/策略族，末 20% 封存段不参与）

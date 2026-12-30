@@ -2,7 +2,7 @@
 
 目录结构:
     domain/         领域模型、枚举、协议与配置
-    strategy/       策略框架与多策略实现（动量、均值回归、突破、网格、行情自适应）
+    strategy/       策略框架与 v0.1 主干策略（动量、海龟；突破暂留对照）
     backtest/       严格时间序列回测引擎、参数优化器、Walk-Forward 验证
     pipeline/       标准化阶段流水线（数据加载→信号→回测→评估→报告）
     cli.py          统一命令行入口（python -m inv ...）
@@ -31,11 +31,10 @@ from inv.domain import (
     StrategyProtocol, PipelineStageProtocol,
 )
 
-# 策略
+# 策略（v0.1 主干：momentum + turtle，breakout 暂留对照）
 from inv.strategy import (
     BaseStrategy, StrategyManager,
-    MomentumStrategy, MeanReversionStrategy,
-    BreakoutStrategy, GridPlanner,
+    MomentumStrategy, BreakoutStrategy,
     DonchianTurtleStrategy,
 )
 
@@ -66,8 +65,7 @@ __all__ = [
     "StrategyProtocol", "PipelineStageProtocol",
     # 策略
     "BaseStrategy", "StrategyManager",
-    "MomentumStrategy", "MeanReversionStrategy",
-    "BreakoutStrategy", "GridPlanner",
+    "MomentumStrategy", "BreakoutStrategy",
     "DonchianTurtleStrategy",
     # 回测
     "BacktestEngine", "ParameterOptimizer",

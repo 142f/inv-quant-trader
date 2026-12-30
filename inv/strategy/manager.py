@@ -42,8 +42,5 @@ StrategyManager.register("momentum", MomentumStrategy)
 StrategyManager.register("turtle", DonchianTurtleStrategy)
 StrategyManager.register("breakout", BreakoutStrategy)
 
-# 兼容上一轮已接入交易入口的别名
-StrategyManager.register("donchian_turtle", DonchianTurtleStrategy)
-
 
 __all__ = ["StrategyManager"]

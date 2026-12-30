@@ -5,7 +5,7 @@ from inv.backtest.engine import BacktestEngine
 from inv.domain.models import Bar, SymbolSpec, Signal, SignalType
 from inv.domain.settings import StrategySettings
 from inv.strategy.breakout import BreakoutStrategy
-from inv.strategy.行情自适应 import causal_features, classify, AdaptiveStrategy
+from inv.strategy.turtle import DonchianTurtleStrategy, donchian_features
 from inv.仓位风控 import RiskPolicy, PositionSizer, RiskState
 from inv.交易会话 import TradingSession
 from test_交易正确性 import Scripted
@@ -36,21 +36,22 @@ class UnifiedTests(unittest.TestCase):
         self.assertTrue(all(s.signal_type==SignalType.HOLD for s in signals))
 
     def test_features_and_signals_are_causal(self):
+        # v0.1 主干以海龟唐奇安特征承载因果特征契约测试
         bars = sample()
-        original = causal_features(bars)
-        changed = causal_features(bars[:200]+[replace(b,close=b.close*100,high=b.high*100) for b in bars[200:]])
+        original = donchian_features(bars)
+        changed = donchian_features(bars[:200]+[replace(b,close=b.close*100,high=b.high*100) for b in bars[200:]])
         self.assertEqual(original[:200],changed[:200])
-        online = causal_features(bars[:200])
+        online = donchian_features(bars[:200])
         self.assertEqual(original[:200],online)
 
     def test_paper_and_backtest_identical(self):
         bars = sample()
-        features = causal_features(bars)
+        features = donchian_features(bars)
         settings=StrategySettings('TEST',1)
         spec=SymbolSpec('TEST',.01,.01,1000,.01,contract_size=1,tick_size=.01,tick_value=.01)
         engine=BacktestEngine(funding_daily=.0001,spread_pct=.001,trailing_atr=3)
-        offline=engine.run(AdaptiveStrategy('a','TEST',features=features),bars,settings,spec)
-        paper=TradingSession(engine,AdaptiveStrategy('a','TEST',features=features),settings,spec)
+        offline=engine.run(DonchianTurtleStrategy('turtle','TEST',features=features),bars,settings,spec)
+        paper=TradingSession(engine,DonchianTurtleStrategy('turtle','TEST',features=features),settings,spec)
         for bar in bars: paper.on_bar(bar)
         self.assertEqual(offline,paper.result())
         self.assertAlmostEqual(offline.diagnostics['final_equity']-5000,sum(t.net_pnl for t in offline.trades),places=7)
@@ -83,10 +84,10 @@ class UnifiedTests(unittest.TestCase):
     def test_paper_checkpoint_resumes_exactly(self):
         import json
         bars=sample()
-        features=causal_features(bars)
+        features=donchian_features(bars)
         engine=BacktestEngine(funding_daily=.0005)
         settings=StrategySettings('TEST',42)
-        def strategy(): return AdaptiveStrategy('a','TEST','trend',features=features)
+        def strategy(): return DonchianTurtleStrategy('turtle','TEST',features=features)
         uninterrupted=engine.run(strategy(),bars,settings)
         session=TradingSession(engine,strategy(),settings)
         for bar in bars[:180]: session.on_bar(bar)

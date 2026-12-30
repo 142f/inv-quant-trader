@@ -302,7 +302,7 @@ class AdaptiveStrategy(BaseStrategy):
         返回调整后的层数/间距、库存压力、拥挤侧、应跳过的深层 grid_key 与诊断。
         默认参数（开关关闭）不会进入本方法，旧网格数值保持不变。
         """
-        from inv.strategy.grid_planner import (
+        from archive.inv.strategy.grid_planner import (
             dynamic_grid_spacing, trend_layer_cap,
             inventory_pressure, crowded_side,
         )

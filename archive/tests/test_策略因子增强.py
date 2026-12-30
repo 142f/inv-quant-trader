@@ -16,8 +16,8 @@ from inv.backtest.engine import BacktestEngine
 from inv.domain.models import Bar, Signal, SignalType, SymbolSpec
 from inv.domain.settings import StrategySettings
 from inv.strategy.base import BaseStrategy
-from inv.strategy.行情自适应 import AdaptiveStrategy, causal_features
-from inv.strategy.grid_planner import (
+from archive.inv.strategy.行情自适应 import AdaptiveStrategy, causal_features
+from archive.inv.strategy.grid_planner import (
     apply_inventory_cap,
     build_grid_book,
     counter_trend_blocked,

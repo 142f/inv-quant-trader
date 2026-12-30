@@ -17,9 +17,8 @@ from inv.domain.models import Bar, Signal, SignalType, StageInput
 from inv.domain.settings import StrategySettings
 from inv.pipeline.runner import PipelineRunner
 from inv.strategy.breakout import BreakoutStrategy
-from inv.strategy.grid_planner import GridPlanner
-from inv.strategy.mean_reversion import MeanReversionStrategy
 from inv.strategy.momentum import MomentumStrategy
+from inv.strategy.turtle import DonchianTurtleStrategy
 from inv.strategy.base import BaseStrategy
 
 
@@ -57,11 +56,11 @@ class StrategyOptimizationTests(unittest.TestCase):
         )
 
     def test_strategies_only_slice_bounded_history(self) -> None:
+        # 均值回归/网格已归档，v0.1 主干替换为海龟唐奇安（窗口上界 180+1）
         cases = (
             (MomentumStrategy("m", "TEST"), 80),
-            (MeanReversionStrategy("r", "TEST"), 40),
             (BreakoutStrategy("b", "TEST"), 80),
-            (GridPlanner("g", "TEST"), 40),
+            (DonchianTurtleStrategy("t", "TEST"), 200),
         )
         plain = _bars(1_000)
         for strategy, maximum_window in cases:

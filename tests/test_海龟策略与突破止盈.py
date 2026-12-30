@@ -17,7 +17,7 @@ import numpy as np
 from inv.backtest.engine import BacktestEngine
 from inv.domain.models import Bar, SignalType, SymbolSpec
 from inv.domain.settings import StrategySettings
-from inv.strategy import BreakoutStrategy, DonchianTurtleStrategy, StrategyManager
+from inv.strategy import BreakoutStrategy, DonchianTurtleStrategy, MomentumStrategy, StrategyManager
 from inv.strategy.turtle import donchian_features
 from inv.实盘适配 import LiveRunner, MT5Adapter
 from inv.执行状态库 import ExecutionStateStore
@@ -28,16 +28,24 @@ ROOT = Path(__file__).resolve().parents[1]
 class RegistrationAndSelectionTests(unittest.TestCase):
     def test_existing_registrations_unchanged_and_turtle_aliases_registered(self):
         self.assertIs(StrategyManager.get_strategy_class("breakout"), BreakoutStrategy)
-        for removed in ("donchian", "trend", "bollinger", "grid_trading", "mean_reversion", "grid"):
+        self.assertIs(StrategyManager.get_strategy_class("momentum"), MomentumStrategy)
+        # 实盘适配层按 family 判网格账户/持仓隔离，主干三族都必须暴露 family 属性
+        self.assertEqual(BreakoutStrategy("breakout", "TEST").family, "breakout")
+        self.assertEqual(MomentumStrategy("momentum", "TEST").family, "momentum")
+        self.assertEqual(DonchianTurtleStrategy("turtle", "TEST").family, "turtle")
+        # v0.1 精简：均值回归/网格与 donchian_turtle 重复别名均已归档/清理
+        for removed in ("donchian", "trend", "bollinger", "grid_trading",
+                        "mean_reversion", "grid", "donchian_turtle", "regime_adaptive"):
             self.assertIsNone(StrategyManager.get_strategy_class(removed))
-        for alias in ("turtle", "donchian_turtle"):
-            self.assertIs(StrategyManager.get_strategy_class(alias), DonchianTurtleStrategy)
-            instance = StrategyManager.create(alias, "TEST")
-            self.assertIsInstance(instance, DonchianTurtleStrategy)
-            self.assertEqual(instance.strategy_id, alias)
-            self.assertEqual(instance.family, "turtle")
+        self.assertIs(StrategyManager.get_strategy_class("turtle"), DonchianTurtleStrategy)
+        self.assertEqual(
+            sorted(StrategyManager.list_available()), ["breakout", "momentum", "turtle"])
+        instance = StrategyManager.create("turtle", "TEST")
+        self.assertIsInstance(instance, DonchianTurtleStrategy)
+        self.assertEqual(instance.strategy_id, "turtle")
+        self.assertEqual(instance.family, "turtle")
         configured = StrategyManager.create(
-            "donchian_turtle", "TEST",
+            "turtle", "TEST",
             entry_n=55, exit_n=20, stop_atr=2.5, use_trend_filter=True, max_atr_rank=0.98,
         )
         self.assertEqual((configured.entry_n, configured.exit_n, configured.stop_atr), (55, 20, 2.5))
@@ -69,19 +77,23 @@ class RegistrationAndSelectionTests(unittest.TestCase):
             {"entry_n": 20, "exit_n": 10, "stop_atr": 2.0, "use_trend_filter": False, "max_atr_rank": 1.0},
         )
         configured = 交易运行.build_strategy(
-            "donchian_turtle", "TEST",
+            "turtle", "TEST",
             params={"entry_n": 55, "exit_n": 20, "stop_atr": 2.5,
                     "use_trend_filter": True, "max_atr_rank": 0.98},
         )
         self.assertEqual((configured.entry_n, configured.exit_n, configured.stop_atr), (55, 20, 2.5))
         self.assertTrue(configured.use_trend_filter)
         self.assertEqual(configured.max_atr_rank, 0.98)
-        self.assertIn("turtle", 交易运行.TRADING_FAMILIES)
-        self.assertIn("donchian_turtle", 交易运行.TRADING_FAMILIES)
+        self.assertEqual(tuple(交易运行.TRADING_FAMILIES), ("momentum", "turtle", "breakout"))
+        self.assertNotIn("donchian_turtle", 交易运行.TRADING_FAMILIES)
+        with self.assertRaises(ValueError):
+            交易运行.build_strategy("regime_adaptive", "TEST")
+        with self.assertRaises(ValueError):
+            交易运行.build_strategy("donchian_turtle", "TEST")
         config = {"magic": 1000, "symbols": {"BTC": "BTCUSD", "XAU": "XAUUSD"}}
         self.assertNotEqual(
             交易运行.bypass_magic(config, "BTC", "turtle"),
-            交易运行.bypass_magic(config, "BTC", "donchian_turtle"),
+            交易运行.bypass_magic(config, "BTC", "momentum"),
         )
 
         bars = [Bar(float(i), 100 + i * 0.1, 101 + i * 0.1, 99 + i * 0.1, 100 + i * 0.1)
@@ -90,7 +102,7 @@ class RegistrationAndSelectionTests(unittest.TestCase):
         with patch("交易运行.save"), patch("交易运行.aligned_history", return_value=history), \
                 patch("sys.stdout", new=io.StringIO()):
             self.assertEqual(交易运行.main(["--mode", "paper", "--symbol", "BTC", "--family", "turtle"]), 0)
-            self.assertEqual(交易运行.main(["--mode", "backtest", "--symbol", "BTC", "--family", "donchian_turtle"]), 0)
+            self.assertEqual(交易运行.main(["--mode", "backtest", "--symbol", "BTC", "--family", "breakout"]), 0)
 
     def test_live_runner_runs_shared_turtle_strategy(self):
         import 交易运行

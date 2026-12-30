@@ -29,6 +29,8 @@ from inv.domain.settings import StrategySettings
 class BreakoutStrategy(BaseStrategy):
     """唐奇安通道突破策略。"""
 
+    family = "breakout"
+
     def compute_signals(
         self,
         bars: Sequence[Bar],

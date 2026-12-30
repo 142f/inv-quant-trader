@@ -156,7 +156,7 @@ class RiskCapConfigTests(unittest.TestCase):
         import 交易运行
         config = json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
         magics = [交易运行.bypass_magic(config, asset, family)
-                  for asset in ('BTC', 'XAU') for family in ('trend', 'adaptive_grid')]
+                  for asset in ('BTC', 'XAU') for family in ('turtle', 'momentum')]
         self.assertEqual(len(magics), len(set(magics)))
         # 不与正常（非旁路）验收 magic 冲突
         normal = {交易运行.strategy_magic(config, asset) for asset in ('BTC', 'XAU')}

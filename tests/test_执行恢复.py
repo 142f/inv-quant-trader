@@ -178,7 +178,7 @@ class RecoveryTests(unittest.TestCase):
         with patch.dict(sys.modules,{'MetaTrader5':None}), patch('交易运行.save'), \
                 patch('交易运行.aligned_history',return_value=history) as loader, \
                 patch('sys.stdout',new=io.StringIO()):
-            self.assertEqual(交易运行.main(['--mode','paper','--family','trend']),0)
+            self.assertEqual(交易运行.main(['--mode','paper','--family','turtle']),0)
             loader.assert_called_once_with(交易运行.default_history_dir())
 
     def test_checkpoint_rejects_changed_strategy(self):
@@ -190,8 +190,8 @@ class RecoveryTests(unittest.TestCase):
                 patch('交易运行.aligned_history',return_value=history), \
                 patch('sys.stdout',new=io.StringIO()):
             path=str(Path(directory)/'纸面.json')
-            self.assertEqual(交易运行.main(['--family','trend','--checkpoint',path]),0)
-            self.assertEqual(交易运行.main(['--family','trend','--checkpoint',path]),0)
+            self.assertEqual(交易运行.main(['--family','turtle','--checkpoint',path]),0)
+            self.assertEqual(交易运行.main(['--family','turtle','--checkpoint',path]),0)
             with self.assertRaisesRegex(ValueError,'配置不匹配'):
                 交易运行.main(['--family','breakout','--checkpoint',path])
 

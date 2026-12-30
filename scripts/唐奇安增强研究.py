@@ -33,7 +33,7 @@ from inv.domain.settings import StrategySettings
 from inv.paths import default_history_dir
 from inv.strategy.base import BaseStrategy
 from inv.strategy.turtle import DonchianTurtleStrategy, donchian_features
-from inv.strategy.行情自适应 import AdaptiveStrategy, causal_features
+from archive.inv.strategy.行情自适应 import AdaptiveStrategy, causal_features
 from inv.交易会话 import TradingSession
 from inv.仓位风控 import RiskPolicy
 from 策略研究 import OUTPUT, aligned_history, costs, public_spec, save, summary

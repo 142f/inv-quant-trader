@@ -14,11 +14,11 @@ import pandas as pd
 from 策略研究 import aligned_history,OUTPUT,save,costs,public_spec,run_case,summary
 from inv.paths import default_history_dir
 from inv.组合验证 import portfolio_replay
-from inv.strategy.行情自适应 import causal_features
+from archive.inv.strategy.行情自适应 import causal_features
 from inv.交易会话 import TradingSession
 from inv.backtest.engine import BacktestEngine
 from inv.domain.settings import StrategySettings
-from inv.strategy.行情自适应 import AdaptiveStrategy
+from archive.inv.strategy.行情自适应 import AdaptiveStrategy
 from inv.仓位风控 import RiskPolicy
 from inv.domain.models import SignalType
 

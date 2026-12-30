@@ -175,7 +175,9 @@ class BypassAcceptanceGateTests(unittest.TestCase):
                 交易运行.main(['--mode', 'live', '--symbol', 'BTC', '--timeframe', 'H4',
                                '--family', 'fixed_grid', '--live-enabled', '--bypass-acceptance'])
         self.assertEqual(ctx.exception.code, 2)
-        self.assertIn('固定网格', err.getvalue())
+        # v0.1 精简后 fixed_grid 已不在可选家族中（argparse 直接拒绝）；保留中文守卫文案兼容
+        message = err.getvalue()
+        self.assertTrue('固定网格' in message or 'invalid choice' in message)
 
 
 if __name__ == '__main__':

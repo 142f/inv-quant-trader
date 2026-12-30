@@ -9,7 +9,7 @@
 
 可编辑安装（pip install -e .）后也可以直接使用 ``inv-quant`` 命令，参数与 ``python -m inv`` 相同。
 各子命令参数与对应根目录脚本完全一致，例如：
-    python -m inv trade --mode paper --symbol BTC --timeframe D1 --family regime_adaptive
+    python -m inv trade --mode paper --symbol BTC --timeframe D1 --family turtle
 """
 from __future__ import annotations
 

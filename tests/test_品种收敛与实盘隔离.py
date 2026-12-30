@@ -129,7 +129,7 @@ class SymbolConvergenceTests(unittest.TestCase):
                   'portfolio_weights': {'BTC': 0.7, 'XAU': 0.3}}
         choices = {
             'BTC': {'family': 'breakout', 'timeframe': 'H4', 'params': {}},
-            'XAU': {'family': 'trend', 'timeframe': 'D1', 'params': {}},
+            'XAU': {'family': 'turtle', 'timeframe': 'D1', 'params': {}},
             'ETH': {'family': 'breakout', 'timeframe': 'D1', 'params': {}},
         }
         plan = 交易运行.live_portfolio_plan(config, choices, 交易运行.portfolio_weights(config))
@@ -153,14 +153,14 @@ class SymbolConvergenceTests(unittest.TestCase):
             history = {(symbol, 'D1'): (_historical_bars(), {})}
             with patch('交易运行.save'), patch('交易运行.aligned_history', return_value=history), \
                     patch('sys.stdout', new=io.StringIO()):
-                self.assertEqual(交易运行.main(['--mode', 'paper', '--symbol', symbol, '--family', 'trend']), 0)
+                self.assertEqual(交易运行.main(['--mode', 'paper', '--symbol', symbol, '--family', 'turtle']), 0)
 
     def test_live_gate_stays_closed_for_btc_xau_after_convergence(self):
         import 交易运行
         # 真实验收结论：BTC 封存失败、XAU 无候选；ETH 虽通过但已移出运行品种。
         for args in (
             ['--mode', 'live', '--symbol', 'BTC', '--timeframe', 'H4', '--family', 'breakout', '--live-enabled'],
-            ['--mode', 'live', '--symbol', 'XAU', '--timeframe', 'D1', '--family', 'trend', '--live-enabled'],
+            ['--mode', 'live', '--symbol', 'XAU', '--timeframe', 'D1', '--family', 'turtle', '--live-enabled'],
             ['--mode', 'live', '--portfolio', '--live-enabled'],
         ):
             err = io.StringIO()

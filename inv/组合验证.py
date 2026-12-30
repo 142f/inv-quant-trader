@@ -19,7 +19,7 @@ from inv.backtest.engine import BacktestEngine
 from inv.backtest.metrics import calculate_metrics, _max_drawdown
 from inv.domain.settings import StrategySettings
 from inv.paths import project_root
-from inv.strategy.行情自适应 import AdaptiveStrategy, causal_features
+from inv.strategy.factory import build_strategy, strategy_features, trading_settings
 from inv.交易会话 import TradingSession
 from inv.仓位风控 import RiskPolicy, RiskState
 
@@ -178,15 +178,10 @@ def portfolio_replay(history, selections, *, start_time, end_time, spec_factory,
         warm = max(0, start - 200)
         bars = source[warm:end]
         params = choice["params"]
-        settings = StrategySettings(
-            asset, 42,
-            entry_threshold=params["entry"],
-            stop_loss_atr=params["stop"],
-            take_profit_atr=params["stop"] * 2,
-        )
-        strategy = AdaptiveStrategy(
-            choice["family"], asset, choice["family"],
-            features=causal_features(bars), params=params,
+        settings = trading_settings(choice["family"], asset, 42, {**params, "lookback_period": 20})
+        strategy = build_strategy(
+            choice["family"], asset,
+            features=strategy_features(choice["family"], bars, params), params=params,
         )
         session = TradingSession(
             BacktestEngine(

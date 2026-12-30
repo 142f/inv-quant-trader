@@ -1,4 +1,8 @@
-"""三资产七策略的封存样本研究；开发与最终验收显式分离。"""
+"""三资产 × v0.1 主干三策略的封存样本研究；开发与最终验收显式分离。
+
+v0.1 精简后，研究家族限定为 momentum / turtle / breakout（过渡对照）；
+行情自适应等旧策略已归档至 archive/inv/strategy/，不再参与新研究。
+"""
 import argparse
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
@@ -16,7 +20,12 @@ from inv.backtest.statistics import (
 )
 from inv.domain.models import SymbolSpec
 from inv.domain.settings import StrategySettings
-from inv.strategy.行情自适应 import AdaptiveStrategy, FAMILIES, causal_features
+from inv.strategy.factory import (
+    TRADING_FAMILIES as FAMILIES,
+    build_strategy,
+    strategy_features,
+    trading_settings,
+)
 from inv.交易会话 import TradingSession
 from inv.历史行情 import load_history
 from inv.实验记录 import (
@@ -58,12 +67,18 @@ def costs(asset, stress=1):
 
 
 def run_case(asset,family,bars,features,params,start,end,stress=1):
+    """在 [warm_start:end] 区间运行指定家族；features 为可选的家族预计算特征。
+
+    v0.1 三族的特征口径不同：海龟使用唐奇安通道特征，动量/突破直接读 K 线，
+    因此 features 参数保留兼容但以 strategy_features 实时计算为准。
+    """
     warm_start=max(0,start-200)
-    settings=StrategySettings(asset,42,lookback_period=20,entry_threshold=params['entry'],
-                              stop_loss_atr=params['stop'],take_profit_atr=params['stop']*2)
-    strategy=AdaptiveStrategy(family,asset,family,features=features[warm_start:end],params=params)
+    segment=bars[warm_start:end]
+    settings=trading_settings(family,asset,42,{**params,'lookback_period':20})
+    computed=strategy_features(family,segment,params)
+    strategy=build_strategy(family,asset,features=computed,params=params)
     session=TradingSession(BacktestEngine(**costs(asset,stress)),strategy,settings,public_spec(asset),warmup=start-warm_start)
-    for bar in bars[warm_start:end]: session.on_bar(bar)
+    for bar in segment: session.on_bar(bar)
     return session.result()
 
 
@@ -150,8 +165,9 @@ def develop(args):
     # 默认严格数据质量门禁；显式 --allow-unverified-source 仅用于探索性分析。
     history=aligned_history(args.history,require_curated=not args.allow_unverified_source)
     unverified_markers=collect_unverified_markers(history)
-    candidates=ParameterGrid(dict(spacing=[.3,.5,.8,1,1.5,2],levels=[3,5,7,10,15,20],
-                                 entry=[1.5,2],stop=[2,3],trend_adx=[20,25,30])).sample(args.candidates,42)
+    # v0.1 主干参数网格：只搜索活跃策略真正使用的参数（动量/突破/海龟）。
+    candidates=ParameterGrid(dict(entry=[1.5,2.0],stop=[2.0,3.0],stop_atr=[1.5,2.0,2.5],
+                                 entry_n=[20,55],exit_n=[10,20])).sample(args.candidates,42)
     result=dict(seed=42,initial_equity=5000,max_leverage=10,drawdown_target=.25,implementation_hash=implementation_hash(),
                 phase='development',candidates=candidates,datasets={},cases=[],missing_timeframes=['5m','15m','30m','1H'],
                 cost_assumptions={a:costs(a) for a in ('BTC','ETH','XAU')})
@@ -175,7 +191,8 @@ def develop(args):
         seal=int(len(bars)*.8)
         # 封存段不送入特征计算；元数据仅记录其边界。
         development=bars[:seal]
-        features=causal_features(development)
+        # 特征随家族在 run_case 内计算；开发段之外不触碰封存段。
+        features=None
         result['datasets'][f'{asset}/{tf}']={**meta,'aligned_rows':len(bars),'seal_index':seal,
             'start':bars[0].timestamp,'end':bars[-1].timestamp,'seal_time':bars[seal].timestamp}
         from inv.研究基准 import benchmarks
@@ -208,8 +225,9 @@ def develop(args):
             if args.sensitivity:
                 neighbors=[]
                 for factor in (.9,1.1):
-                    parameters={**best['params'], 'spacing':best['params']['spacing']*factor,
-                                'entry':best['params']['entry']*factor,'stop':best['params']['stop']*factor}
+                    parameters={**best['params'], 'entry':best['params']['entry']*factor,
+                                'stop':best['params']['stop']*factor,
+                                'stop_atr':best['params'].get('stop_atr',2.0)*factor}
                     samples=[summary(run_case(asset,family,development,features,parameters,a,b)) for a,b in windows]
                     neighbors.append(dict(factor=factor,metrics=samples,
                         calmar=median(m['calmar_ratio'] for m in samples),eligible=all(rank(m)[0]>-1e8 for m in samples)))
@@ -270,7 +288,7 @@ def finalize(args):
         locked=development['datasets'][f'{asset}/{tf}']
         if meta['sha256']!=locked['sha256']: raise ValueError('封存数据发生变化')
         start=locked['seal_index']
-        features=causal_features(bars)
+        features=None
         result=run_case(asset,case['family'],bars,features,case['selected'],start,len(bars))
         trade_pnls=[t.net_pnl for t in result.trades]
         significance_returns=trade_pnls if len(trade_pnls)>=2 else list(result.equity_curve)

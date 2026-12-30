@@ -13,54 +13,18 @@ import time
 from inv.backtest.engine import BacktestEngine
 from inv.domain.settings import StrategySettings
 from inv.paths import default_history_dir
-from inv.strategy.行情自适应 import AdaptiveStrategy, FAMILIES, causal_features
-from inv.strategy.turtle import DonchianTurtleStrategy, donchian_features
+from inv.strategy.factory import (
+    TRADING_FAMILIES,
+    build_strategy,
+    strategy_features,
+    trading_settings,
+    turtle_parameters,
+)
 from inv.仓位风控 import RiskPolicy
 from inv.交易会话 import TradingSession
 from inv.告警通道 import send_alert
 from inv.运行指标 import MetricsRecorder
 from 策略研究 import public_spec, costs, summary, save, aligned_history,implementation_hash
-
-TURTLE_FAMILIES = ('turtle', 'donchian_turtle')
-TRADING_FAMILIES = FAMILIES + TURTLE_FAMILIES
-
-
-def _config_value(values, key, default, caster):
-    raw = values.get(key)
-    if raw is None or (isinstance(raw, str) and not raw.strip()):
-        return default
-    return caster(raw)
-
-
-def turtle_parameters(params):
-    """从运行配置参数读取海龟参数，缺省沿用研究默认值。"""
-    values = params or {}
-    use_trend_filter = values.get('use_trend_filter', False)
-    if isinstance(use_trend_filter, str):
-        use_trend_filter = use_trend_filter.strip().lower() in {'1', 'true', 'yes', 'y', 'on'}
-    return dict(
-        entry_n=_config_value(values, 'entry_n', 20, int),
-        exit_n=_config_value(values, 'exit_n', 10, int),
-        stop_atr=_config_value(values, 'stop_atr', 2.0, float),
-        use_trend_filter=bool(use_trend_filter),
-        max_atr_rank=_config_value(values, 'max_atr_rank', 1.0, float),
-    )
-
-
-def build_strategy(family, symbol, *, features=None, params=None):
-    """按策略家族构造策略；turtle 别名复用同一海龟实现。"""
-    values = dict(params or {})
-    if family in TURTLE_FAMILIES:
-        return DonchianTurtleStrategy(family, symbol, features=features, **turtle_parameters(values))
-    return AdaptiveStrategy(family, symbol, family, features=features, params=values)
-
-
-def strategy_features(family, bars, params):
-    """预计算因果特征；海龟使用与唐奇安研究一致的通道特征口径。"""
-    if family in TURTLE_FAMILIES:
-        values = turtle_parameters(params)
-        return donchian_features(bars, entry_n=values['entry_n'], exit_n=values['exit_n'])
-    return causal_features(bars)
 
 
 def config_symbols(config):
@@ -141,9 +105,9 @@ def live_portfolio_plan(config,accepted,weights):
     return plan
 
 
-def _strategy_settings(symbol,magic,params):
-    return StrategySettings(symbol,magic,entry_threshold=params['entry'],
-                            stop_loss_atr=params['stop'],take_profit_atr=params['stop']*2)
+def _strategy_settings(family,symbol,magic,params):
+    """按策略家族把运行参数映射为 StrategySettings（v0.1 主干三族）。"""
+    return trading_settings(family,symbol,magic,params)
 
 
 def main(argv=None):
@@ -152,7 +116,7 @@ def main(argv=None):
     parser.add_argument('--symbol',default=None,
                         help='交易品种代码（必须存在于运行配置 symbols 中；缺省取配置顺序第一个）')
     parser.add_argument('--timeframe',choices=['D1','H4'],default='D1')
-    parser.add_argument('--family',choices=TRADING_FAMILIES,default='regime_adaptive')
+    parser.add_argument('--family',choices=TRADING_FAMILIES,default='turtle')
     parser.add_argument('--config',default='config/公开运行配置.json')
     parser.add_argument('--history',default=default_history_dir(),
                         help='历史行情数据目录（默认取环境变量 INV_HISTORY_DIR，否则使用同级 inv-trend-platform/data，兼容旧名 inv-trend-trading/data）')
@@ -193,7 +157,7 @@ def main(argv=None):
         configuration['selection']={asset:choice for asset,choice in locked['selection'].items() if asset in symbols}
     fingerprint=hashlib.sha256(json.dumps(configuration,sort_keys=True).encode()).hexdigest()
     broker_symbol=symbols[args.symbol]
-    settings=_strategy_settings(broker_symbol,magic,params)
+    settings=_strategy_settings(args.family,broker_symbol,magic,params)
     if args.mode=='live':
         if not args.live_enabled: parser.error('Live 必须显式指定 --live-enabled')
         if args.bypass_acceptance:
@@ -229,7 +193,7 @@ def main(argv=None):
                                         'timeframe':args.timeframe},key='live-gate-rejected')
                     parser.error('该资产／策略／周期未通过封存经济与来源验收，保持 Paper')
                 params=choice['params']
-                settings=_strategy_settings(broker_symbol,magic,params)
+                settings=_strategy_settings(args.family,broker_symbol,magic,params)
             configuration['accepted_selection']=accepted
         fingerprint=hashlib.sha256(json.dumps(configuration,sort_keys=True).encode()).hexdigest()
         # 仅实盘分支加载 MT5；不调用旧 Security，不读取 .env 或策略密钥。
@@ -276,7 +240,7 @@ def main(argv=None):
                     parameters=choice['params']
                     if args.bypass_acceptance:
                         asset_magic=bypass_magic(config,asset,choice['family'])
-                    asset_settings=_strategy_settings(name,asset_magic,parameters)
+                    asset_settings=_strategy_settings(choice['family'],name,asset_magic,parameters)
                     strategy=build_strategy(choice['family'],name,params=parameters)
                     runners.append(LiveRunner(mt5,adapter,strategy,asset_settings,timeframe=choice['timeframe'],
                                               policy=policy,allocation=weight,min_lot_fallback=args.bypass_acceptance,

@@ -50,7 +50,7 @@ def _bars(n=3, start=0, price=100.0):
     return bars
 
 
-def _selection(family="regime_adaptive"):
+def _selection(family="turtle"):
     return {
         "timeframe": "D1",
         "family": family,
@@ -122,8 +122,8 @@ def _run_replay(selections, *, history=None, scripts=None, created_engines=None,
             script=(scripts or {}).get(settings.symbol),
         )
 
-    with patch("inv.组合验证.AdaptiveStrategy", lambda *a, **k: object()), \
-            patch("inv.组合验证.causal_features", lambda bars: {}), \
+    with patch("inv.组合验证.build_strategy", lambda *a, **k: object()), \
+            patch("inv.组合验证.strategy_features", lambda *a, **k: {}), \
             patch("inv.组合验证.TradingSession", side_effect=_session_factory):
         return portfolio_replay(
             history,

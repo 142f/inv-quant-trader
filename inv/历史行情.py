@@ -55,7 +55,12 @@ def load_history(root, *, require_curated: bool = True):
     local_dependencies = Path(__file__).resolve().parents[1] / '依赖'
     if local_dependencies.is_dir():
         sys.path.insert(0, str(local_dependencies))
-    databases = list((root / 'metadata').glob('*.sqlite3'))
+    # 优先使用权威索引 研究目录_v3.sqlite3；metadata 下可能同时存在迁移备份库，
+    # 不能把备份库当作候选索引（否则误报索引不唯一）。
+    all_databases = list((root / 'metadata').glob('*.sqlite3'))
+    databases = [p for p in all_databases if p.name == '研究目录_v3.sqlite3']
+    if not databases:
+        databases = all_databases
     if len(databases) != 1:
         raise ValueError('历史行情目录索引不唯一或不存在')
     # mode=ro，禁止更新外部数据或其索引。
