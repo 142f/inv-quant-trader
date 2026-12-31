@@ -192,6 +192,25 @@ class BreakoutTakeProfitTests(unittest.TestCase):
         self.assertEqual(StrategySettings.from_legacy({**base, "breakout_take_profit_mult": 0}).breakout_take_profit_mult, 0.0)
         self.assertIsNone(StrategySettings.from_legacy({**base, "breakout_take_profit_mult": ""}).breakout_take_profit_mult)
 
+    def test_factory_preserves_disabled_take_profit(self):
+        import 交易运行
+
+        defaults = 交易运行.trading_settings("breakout", "BTCUSDm", 1, {})
+        self.assertEqual(defaults.breakout_take_profit_mult, 2.0)
+        disabled = 交易运行.trading_settings(
+            "breakout", "BTCUSDm", 1, {"breakout_take_profit_mult": None})
+        self.assertIsNone(disabled.breakout_take_profit_mult)
+        blank = 交易运行.trading_settings(
+            "breakout", "BTCUSDm", 1, {"breakout_take_profit_mult": ""})
+        self.assertIsNone(blank.breakout_take_profit_mult)
+        zero = 交易运行.trading_settings(
+            "breakout", "BTCUSDm", 1, {"breakout_take_profit_mult": 0})
+        self.assertEqual(zero.breakout_take_profit_mult, 0)
+        self.assertEqual(
+            交易运行.trading_settings("breakout", "BTCUSDm", 1, {"breakout_lookback": None}).breakout_lookback,
+            20,
+        )
+
     def test_breakout_disabled_does_not_trigger_fixed_take_profit_but_enabled_does(self):
         settings = StrategySettings("TEST", 1)
         entry_bars = self._bars(True)

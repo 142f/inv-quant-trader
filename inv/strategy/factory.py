@@ -86,6 +86,13 @@ def trading_settings(
     for key in _SETTINGS_PASSTHROUGH:
         if key in values and values[key] is not None:
             kwargs[key] = values[key]
+    # breakout_take_profit_mult 显式设为 None（JSON null）表示关闭固定止盈，
+    # 必须原样透传，不能被上面的「忽略 None」规则跳过而回落为默认 2.0。
+    if "breakout_take_profit_mult" in values:
+        raw_tp = values["breakout_take_profit_mult"]
+        if isinstance(raw_tp, str) and not raw_tp.strip():
+            raw_tp = None
+        kwargs["breakout_take_profit_mult"] = raw_tp
     return StrategySettings(symbol, magic, **kwargs)
 
 

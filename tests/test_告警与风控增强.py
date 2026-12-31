@@ -455,6 +455,20 @@ class MonitorAndDoctorTests(unittest.TestCase):
             self.assertEqual(heartbeat['round'], 1)
             self.assertTrue(alert.called)
 
+    def test_run_combo_forwards_config_to_trade_entry(self):
+        monitor = self._load_monitor()
+        completed = SimpleNamespace(returncode=0, stdout='{"status": "完成"}\n', stderr='')
+        with patch.object(monitor.subprocess, 'run', return_value=completed) as run:
+            record = monitor.run_combo(
+                'py', 'BTC', 'breakout', 'H4',
+                config='reports/v0.1对照回测/config_breakout_no_tp.json', max_retries=0,
+            )
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[-2:], ['--config', 'reports/v0.1对照回测/config_breakout_no_tp.json'])
+        self.assertIn('--bypass-acceptance', cmd)
+        self.assertEqual(record['status'], '完成')
+        self.assertEqual(record['error'], '')
+
     def test_alert_test_and_metrics_cli(self):
         monitor = self._load_monitor()
         with tempfile.TemporaryDirectory() as directory:

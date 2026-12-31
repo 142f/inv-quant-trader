@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""常驻监控：按固定间隔顺序检查 4 个策略（BTC/XAU × trend/adaptive_grid）。
+"""常驻监控：按固定间隔顺序检查配置的策略组合（默认仅 BTC H4 breakout）。
 
 每个策略仍用独立子进程调用 `python -m inv trade --mode live ... --cycles 1` 执行：
 状态文件、magic、风控各自独立；本脚本只负责定时触发、汇总状态、心跳与告警。
 同一根 H4 内重复触发只会返回“等待下一根收盘”，不会重复下单。
+`--config` 可指定运行配置；B 组对照需传入含 breakout_take_profit_mult=null 的公开配置。
 
 用法：
     py -3.10 scripts/常驻监控.py --interval 30            # 常驻运行
@@ -85,11 +86,13 @@ def parse_result(stdout_text):
     return None
 
 
-def run_combo(python, symbol, family, timeframe, *, max_retries=1,
+def run_combo(python, symbol, family, timeframe, *, config=None, max_retries=1,
               backoff_seconds=5.0, sleep=time.sleep):
     cmd = [python, '-m', 'inv', 'trade', '--mode', 'live', '--symbol', symbol,
            '--timeframe', timeframe, '--family', family, '--live-enabled',
            '--bypass-acceptance', '--cycles', '1']
+    if config:
+        cmd.extend(['--config', str(config)])
     started = time.time()
     record = dict(time=now_text(), combo=f'{symbol}:{family}', symbol=symbol, family=family,
                   timeframe=timeframe, attempts=0)
@@ -170,11 +173,13 @@ def _is_failed_record(record):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='常驻监控 4 个策略（BTC/XAU × trend/adaptive_grid）')
+    parser = argparse.ArgumentParser(description='常驻监控（默认仅 BTC H4 breakout；XAU 需显式指定）')
     parser.add_argument('--interval', type=float, default=30, help='每轮间隔秒数（默认 30）')
-    parser.add_argument('--symbols', default='BTC,XAU')
-    parser.add_argument('--families', default='trend,adaptive_grid')
+    parser.add_argument('--symbols', default='BTC')
+    parser.add_argument('--families', default='breakout')
     parser.add_argument('--timeframe', default='H4')
+    parser.add_argument('--config', default=None,
+                        help='传给交易入口的公开运行配置（缺省用入口默认配置）')
     parser.add_argument('--once', action='store_true', help='只执行一轮后退出（测试用）')
     parser.add_argument('--watchdog', action=argparse.BooleanOptionalAction, default=True,
                         help='子进程崩溃/超时后有限退避重启（默认开启，--no-watchdog 关闭）')
@@ -224,6 +229,7 @@ def main(argv=None):
             for symbol, family in combos:
                 record = run_combo(
                     python, symbol, family, args.timeframe,
+                    config=args.config,
                     max_retries=args.max_retries if args.watchdog else 0,
                     backoff_seconds=args.retry_backoff,
                 )
