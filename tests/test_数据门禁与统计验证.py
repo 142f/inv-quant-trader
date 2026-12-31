@@ -450,7 +450,6 @@ class RollingWalkForward测试(unittest.TestCase):
     def test_运行后记录有序OOS曲线(self) -> None:
         from inv.backtest.engine import BacktestEngine
         from inv.backtest.optimizer import ParameterOptimizer, ParameterGrid
-        from inv.domain.settings import StrategySettings
         from inv.strategy.momentum import MomentumStrategy
 
         bars = [
@@ -470,7 +469,6 @@ class RollingWalkForward测试(unittest.TestCase):
         wf = RollingWalkForward(
             optimizer, window_size=40, test_size=10, step_size=10
         )
-        settings = StrategySettings(symbol="TEST", magic=7)
         wf.run(bars, method="grid")
         self.assertTrue(wf.oos_curves)
         stitched = stitch_oos_equity(wf.oos_curves)

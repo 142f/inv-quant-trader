@@ -2,7 +2,6 @@
 import argparse
 import json
 import sys
-from dataclasses import replace
 from pathlib import Path
 from statistics import median
 
@@ -11,7 +10,7 @@ if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
 import pandas as pd
-from 策略研究 import aligned_history,OUTPUT,save,costs,public_spec,run_case,summary
+from 策略研究 import aligned_history,OUTPUT,save,costs,public_spec,summary
 from inv.paths import default_history_dir
 from inv.组合验证 import portfolio_replay
 from archive.inv.strategy.行情自适应 import causal_features

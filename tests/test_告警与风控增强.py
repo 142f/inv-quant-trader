@@ -8,7 +8,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import sys
 import tempfile
 import time
 import unittest
@@ -24,7 +23,7 @@ from inv.运行指标 import MetricsRecorder, summarize_metrics
 from inv.仓位风控 import RiskPolicy, RiskState
 from inv.执行状态库 import ExecutionStateStore, order_fill_fields
 from inv.实盘适配 import MT5Adapter, LiveRunner, is_retryable_retcode
-from inv.domain.models import Bar, Signal, SignalType
+from inv.domain.models import Signal, SignalType
 from inv.domain.settings import StrategySettings
 
 ROOT = Path(__file__).resolve().parents[1]

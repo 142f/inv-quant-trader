@@ -5,14 +5,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Sequence
+from typing import Any
 
-from inv.domain.models import Bar, SignalType
+from inv.domain.models import SignalType
 from inv.domain.settings import StrategySettings
 from inv.strategy.base import BaseStrategy
 from inv.backtest.engine import BacktestEngine
-from inv.backtest.metrics import calculate_metrics, metrics_summary
+from inv.backtest.metrics import metrics_summary
 from inv.backtest.reporter import BacktestReporter
 from inv.pipeline.base import PipelineStageProtocol, StageInput, StageOutput
 
@@ -29,7 +28,6 @@ class DataLoadingStage(PipelineStageProtocol):
     def execute(self, stage_input: StageInput) -> StageOutput:
         # 模拟数据加载：实际可从文件/数据库读取
         bars = list(stage_input.bars)
-        config = stage_input.config
 
         # 数据质量检查
         issues: list[str] = []

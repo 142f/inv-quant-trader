@@ -42,8 +42,8 @@ from inv.strategy import (
 from inv.backtest import (
     BacktestEngine, ParameterOptimizer,
     WalkForwardOptimizer, ParameterGrid,
-    OptimizationResult, find_best_params,
-    params_summary, calculate_metrics, BacktestReporter,
+    OptimizationResult, find_best_params, params_summary,
+    calculate_metrics, BacktestReporter,
 )
 
 # Pipeline
@@ -70,6 +70,7 @@ __all__ = [
     # 回测
     "BacktestEngine", "ParameterOptimizer",
     "WalkForwardOptimizer", "ParameterGrid",
+    "OptimizationResult", "find_best_params", "params_summary",
     "calculate_metrics", "BacktestReporter",
     # Pipeline
     "PipelineRunner",

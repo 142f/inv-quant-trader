@@ -15,7 +15,6 @@ from core.research import (
     StandardComparisonRunner,
     XAUUSD_STANDARD_COST,
     assess_tick_coverage,
-    select_extreme_windows,
     validate_m1_bars,
 )
 from core.research.symbols import resolve_broker_symbol

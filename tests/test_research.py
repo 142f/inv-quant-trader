@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from core.research import Bar, BarBacktester, CostModel, pareto_front, walk_forward_splits
+from core.research import Bar, BarBacktester, CostModel, walk_forward_splits
 from core.research.simulator import SimOrder
 
 

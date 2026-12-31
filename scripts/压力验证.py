@@ -1,5 +1,4 @@
 """在固定种子行情及已持仓条件下验证极端冲击，不用无持仓结果冒充压力通过。"""
-from dataclasses import replace
 import json
 import sys
 from pathlib import Path
