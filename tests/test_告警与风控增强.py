@@ -146,16 +146,30 @@ class AlertChannelTests(unittest.TestCase):
 
 
 class RiskPolicyTests(unittest.TestCase):
-    def test_config_accepts_new_keys_and_keeps_old_values(self):
+    def test_config_accepts_relative_spread_cap_and_legacy_points(self):
+        import 交易运行
+
         config = json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
-        policy = RiskPolicy(**config['risk'])
+        policy, max_spread_pct = 交易运行.risk_settings(config)
         self.assertEqual(policy.min_margin_level, 200.0)
         self.assertEqual(policy.max_consecutive_losses, 4)
         self.assertEqual(policy.cooldown_bars, 6)
         self.assertTrue(policy.weekend_flat)
-        self.assertEqual(policy.max_spread_points, 50.0)
+        self.assertEqual(policy.max_spread_points, 0.0)
+        self.assertAlmostEqual(max_spread_pct, 0.0005)
         self.assertEqual(policy.max_margin_usage, 1.0)
         self.assertEqual(policy.margin_buffer_ratio, 0.2)
+
+        legacy_policy, legacy_pct = 交易运行.risk_settings({'risk': {'max_spread_points': 3000}})
+        self.assertEqual(legacy_policy.max_spread_points, 3000)
+        self.assertEqual(legacy_pct, 0.0)
+
+    def test_invalid_relative_spread_cap_rejected(self):
+        import 交易运行
+
+        for value in (-0.1, 1.1, 'bad', float('nan')):
+            with self.assertRaises(ValueError):
+                交易运行.risk_settings({'risk': {'max_spread_pct': value}})
 
     def test_invalid_new_risk_values_rejected(self):
         for kwargs in (
@@ -360,6 +374,19 @@ class CooldownWeekendSpreadTests(unittest.TestCase):
         tick = SimpleNamespace(time=self.now, bid=100.0, ask=100.05)
         reason = runner._new_order_block_reason(tick, info, self.now)
         self.assertIn('点差', reason)
+
+    def test_relative_spread_cap_uses_price_scale(self):
+        runner = object.__new__(LiveRunner)
+        runner.risk = RiskState(100, 100)
+        runner.policy = RiskPolicy()
+        runner.max_spread_pct = 0.0005
+        info = SimpleNamespace(point=.01)
+        normal = SimpleNamespace(time=self.now, bid=51000.0, ask=51006.4)
+        self.assertIsNone(runner._new_order_block_reason(normal, info, self.now))
+        wide = SimpleNamespace(time=self.now, bid=51000.0, ask=51040.0)
+        reason = runner._new_order_block_reason(wide, info, self.now)
+        self.assertIn('点差', reason)
+        self.assertIn('%', reason)
 
     def test_cooldown_block_reason(self):
         runner = object.__new__(LiveRunner)

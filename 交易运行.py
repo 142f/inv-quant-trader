@@ -6,19 +6,19 @@
 import argparse
 import json
 import hashlib
+import math
 import os
 from pathlib import Path
 import time
 
 from inv.backtest.engine import BacktestEngine
-from inv.domain.settings import StrategySettings
 from inv.paths import default_history_dir
 from inv.strategy.factory import (
     TRADING_FAMILIES,
     build_strategy,
     strategy_features,
     trading_settings,
-    turtle_parameters,
+    turtle_parameters as turtle_parameters,
 )
 from inv.仓位风控 import RiskPolicy
 from inv.交易会话 import TradingSession
@@ -33,6 +33,19 @@ def config_symbols(config):
     if not isinstance(symbols,dict) or not symbols:
         raise ValueError('运行配置缺少非空的 symbols 品种映射')
     return symbols
+
+
+def risk_settings(config):
+    """拆分风险策略与相对点差上限，避免把点差阈值绑定到券商 point 尺度。"""
+    risk=dict(config.get('risk') or {})
+    raw_pct=risk.pop('max_spread_pct',0.0)
+    try:
+        max_spread_pct=float(raw_pct or 0.0)
+    except (TypeError,ValueError) as exc:
+        raise ValueError(f'风险参数 max_spread_pct 非法：{raw_pct!r}') from exc
+    if not math.isfinite(max_spread_pct) or not 0<=max_spread_pct<=1:
+        raise ValueError('风险参数 max_spread_pct 必须在 [0,1] 内')
+    return RiskPolicy(**risk),max_spread_pct
 
 
 def strategy_magic(config,asset):
@@ -146,7 +159,10 @@ def main(argv=None):
         parser.error(f"不支持的品种：{args.symbol}；当前运行配置仅启用 {'、'.join(symbols)}"
                      "（可在 config/公开运行配置.json 调整，新增品种需重新通过封存验收）")
     params=config['parameters']
-    policy=RiskPolicy(**config['risk'])
+    try:
+        policy,max_spread_pct=risk_settings(config)
+    except (TypeError,ValueError) as exc:
+        parser.error(f'运行配置风险参数无效：{exc}')
     # 模拟盘旁路：按家族派生独立 magic，趋势与网格在 BTC/XAU 上可同时持仓互不干扰。
     magic=bypass_magic(config,args.symbol,args.family) if (args.mode=='live' and args.bypass_acceptance) \
         else strategy_magic(config,args.symbol)
@@ -244,14 +260,15 @@ def main(argv=None):
                     strategy=build_strategy(choice['family'],name,params=parameters)
                     runners.append(LiveRunner(mt5,adapter,strategy,asset_settings,timeframe=choice['timeframe'],
                                               policy=policy,allocation=weight,min_lot_fallback=args.bypass_acceptance,
-                                              allow_other_magic=args.bypass_acceptance,metrics=metrics))
+                                              allow_other_magic=args.bypass_acceptance,metrics=metrics,
+                                              max_spread_pct=max_spread_pct))
                 if not runners: raise RuntimeError('锁定研究没有合格候选，组合保持现金')
             else:
                 strategy=build_strategy(args.family,broker_symbol,params=params)
                 # 单资产模式使用全部账户权益。
                 runners=[LiveRunner(mt5,adapter,strategy,settings,timeframe=args.timeframe,policy=policy,allocation=1.0,
                                     min_lot_fallback=args.bypass_acceptance,allow_other_magic=args.bypass_acceptance,
-                                    metrics=metrics)]
+                                    metrics=metrics,max_spread_pct=max_spread_pct)]
             start=time.monotonic()
             failures=0
             for i in range(args.cycles):

@@ -16,6 +16,6 @@
     "max_consecutive_losses": 4,
     "cooldown_bars": 6,
     "weekend_flat": true,
-    "max_spread_points": 50.0
+    "max_spread_pct": 0.0005
   }
 }

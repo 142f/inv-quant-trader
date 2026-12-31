@@ -198,7 +198,8 @@ class MT5Adapter:
 
 class LiveRunner:
     def __init__(self,module,adapter,strategy,settings,*,timeframe='D1',policy=None,allocation=1.0,
-                 min_lot_fallback=False,allow_other_magic=False,metrics=None,alert_sender=None):
+                 min_lot_fallback=False,allow_other_magic=False,metrics=None,alert_sender=None,
+                 max_spread_pct=0.0):
         self.mt5,self.adapter,self.strategy,self.settings=module,adapter,strategy,settings
         self.timeframe=timeframe
         self.metrics=metrics
@@ -218,6 +219,13 @@ class LiveRunner:
         self.risk_key=strategy_risk_key(self.strategy_id)
         self.grid_slots_key=strategy_grid_slots_key(self.strategy_id)
         self.policy=policy or RiskPolicy()
+        try:
+            max_spread_pct=float(max_spread_pct or 0.0)
+        except (TypeError,ValueError) as exc:
+            raise ValueError('max_spread_pct 必须为非负有限数值') from exc
+        if not math.isfinite(max_spread_pct) or not 0<=max_spread_pct<=1:
+            raise ValueError('max_spread_pct 必须在 [0,1] 内')
+        self.max_spread_pct=max_spread_pct
         self.sizer=PositionSizer(self.policy)
         # 旧版共享全局键语义不清，存在时拒绝启动，要求人工核对持仓后再迁移。
         legacy=[key for key in LEGACY_GLOBAL_KEYS if key in adapter.store.values]
@@ -326,6 +334,15 @@ class LiveRunner:
             if server_time.weekday()==4 and server_time.hour>=cutoff:
                 return f'周五 {cutoff:02d}:00 UTC 后周末保护，禁止新开仓'
         max_spread=float(getattr(self.policy,'max_spread_points',0.0) or 0.0)
+        max_spread_pct=float(getattr(self,'max_spread_pct',0.0) or 0.0)
+        if max_spread_pct>0:
+            bid=float(getattr(tick,'bid',0) or 0)
+            ask=float(getattr(tick,'ask',0) or 0)
+            if bid<=0 or ask<bid:
+                return '报价无效，无法校验相对点差上限'
+            spread_pct=(ask-bid)/((ask+bid)/2)
+            if spread_pct>max_spread_pct:
+                return f'点差 {spread_pct*100:.3f}% 超过阈值 {max_spread_pct*100:.3f}%'
         if max_spread>0 and info.point>0:
             raw_spread=getattr(tick,'spread',None)
             try:
